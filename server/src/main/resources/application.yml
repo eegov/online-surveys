@@ -1,10 +1,8 @@
 spring:
   application:
     name: survey-server
-  datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/surveys}
-    username: ${DB_USER:surveys}
-    password: ${DB_PASSWORD:surveys}
+  profiles:
+    default: dev
   jpa:
     open-in-view: false
     hibernate:
