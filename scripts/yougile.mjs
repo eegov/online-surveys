@@ -10,8 +10,8 @@
 // Ключ API лежит в ~/.yougile/api-key (как получить: docs/harness.md). В репозитории ключа нет:
 // репозиторий публичный. Переменную окружения не используем: её содержимое легко напечатать командой.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { mkdirSync, readFileSync, rmdirSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 
 const API = 'https://yougile.com/api-v2';
@@ -56,19 +56,26 @@ async function request(method, resource, body) {
   return response.json();
 }
 
-// В пути /tasks/{id} нужен UUID, а принимает ли API короткий номер ONL-N, спецификация не говорит.
-// Поэтому ищем по колонкам доски ONL: не больше пяти запросов и без обхода задач всей компании.
+// /tasks/{id} принимает UUID. Вложенные работы ЛР3 перечислены в subtasks родительских карточек.
 async function findTask(number) {
+  const children = new Set();
   for (const columnId of Object.keys(COLUMNS)) {
     const page = await request('GET', `/task-list?columnId=${columnId}&limit=1000`);
     const task = page.content.find((t) => t.idTaskProject === number);
     if (task) return task;
+    for (const parent of page.content) {
+      for (const id of parent.subtasks || []) children.add(id);
+    }
+  }
+  for (const id of children) {
+    const child = await request('GET', `/tasks/${id}`);
+    if (child.idTaskProject === number) return child;
   }
   throw new Error(`задача ${number} не найдена на доске ONL`);
 }
 
 function describe(task) {
-  const column = COLUMNS[task.columnId] || 'колонка не с доски ONL';
+  const column = COLUMNS[task.columnId] || (task.columnId ? 'колонка не с доски ONL' : 'без отдельной колонки');
   const stopwatch = task.stopwatch?.running ? 'секундомер идёт' : 'секундомер не идёт';
   return `${task.idTaskProject} «${task.title}»: ${column}, ${stopwatch}`;
 }
@@ -93,6 +100,72 @@ async function start(task) {
   }
   console.log(`YouGile: ${describe(after)}`);
   if (!after.stopwatch?.running) console.log('YouGile: секундомер не запустился, скажи об этом пользователю');
+}
+
+const DONE = 'da01cd86-557b-4b58-acd6-ba4462c52b24';
+const lr3 = JSON.parse(readFileSync(new URL('./lr3-hours.json', import.meta.url), 'utf8'));
+
+async function prepareClose(task) {
+  const resource = `/tasks/${task.id}`;
+  if (task.stopwatch?.running) await request('PUT', resource, { stopwatch: { running: false } });
+  const current = await request('GET', resource);
+  if (current.stopwatch?.running) throw new Error('не удалось остановить секундомер');
+  const seconds = current.stopwatch?.seconds;
+  const work = current.timeTracking?.work;
+  const plan = lr3[current.idTaskProject];
+  console.log(`${describe(current)}; секундомер: ${seconds == null ? 'нет данных' : seconds + ' с'}; `
+    + `факт YouGile: ${work == null ? 'нет записи' : work + ' ч'}; ЛР3: ${plan == null ? 'вне плана' : plan + ' ч'}`);
+}
+
+async function closeTask(task, args) {
+  const lock = path.join(tmpdir(), `yougile-close-${task.id}.lock`);
+  try {
+    mkdirSync(lock);
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    throw new Error(`закрытие уже начато. После аварийного выхода проверь карточку и блокировку ${lock}`);
+  }
+  try {
+    await recordClosure(task, args);
+  } finally {
+    rmdirSync(lock);
+  }
+}
+
+async function recordClosure(task, args) {
+  const resource = `/tasks/${task.id}`;
+  const current = await request('GET', resource);
+  if (current.stopwatch?.running) throw new Error('сначала выполни prepare-close и проверь полноту замера');
+  const [source, reason] = args;
+  const fromTimer = source === 'full-timer';
+  if (args.length !== 2 || !reason.trim() || (!fromTimer && !/^\d+(?:[.,]\d+)?$/.test(source))) {
+    throw new Error('close ONL-N full-timer|<подтверждённые часы> "причина отклонения"');
+  }
+  const hours = fromTimer ? Number(((current.stopwatch?.seconds ?? 0) / 3600).toFixed(4))
+    : Number(source.replace(',', '.'));
+  if (!Number.isFinite(hours) || hours < 0 || (fromTimer && !hours)) throw new Error('уточни полное время у пользователя');
+  if (fromTimer && current.timeTracking?.work > hours) throw new Error('ранее записанный факт больше замера; уточни полный итог');
+  const plan = lr3[current.idTaskProject];
+  const comparison = plan === undefined ? 'В исходном плане ЛР3 задачи нет.'
+    : `План ЛР3: ${plan} ч. Отклонение (факт − план): ${Number((hours - plan).toFixed(4))} ч.`;
+  const escaped = reason.trim().replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const note = `Учёт ЛР8. Факт: ${hours} ч (${fromTimer ? 'полный замер' : 'со слов пользователя'}). ${comparison} ${escaped}`;
+  const block = `<p>${note}</p>`;
+  const hasResult = t => t.completed && t.columnId === DONE && !t.stopwatch?.running
+    && t.timeTracking?.work === hours && t.description?.includes(block);
+  if (!hasResult(current)) {
+    if (current.completed || current.columnId === DONE) throw new Error('карточка уже закрыта с другими данными; проверь её отдельно');
+    const description = (current.description || '').replace(/<p>Учёт ЛР8\. Факт: [^<]*<\/p>/g, '') + block;
+    await request('PUT', resource, {
+      columnId: DONE, completed: true, description, stopwatch: { running: false },
+      timeTracking: { plan: current.timeTracking?.plan, work: hours },
+    });
+    const after = await request('GET', resource);
+    if (!hasResult(after) || (current.timeTracking?.plan != null && current.timeTracking.plan !== after.timeTracking?.plan)) {
+      throw new Error('результат записи не подтверждён: проверь карточку перед повтором');
+    }
+  }
+  console.log(`${current.idTaskProject}: Done, факт ${hours} ч. ${comparison}`);
 }
 
 function git(...args) {
@@ -132,17 +205,18 @@ const [command, ...args] = process.argv.slice(2);
 if (command === 'git-hook') {
   // Сбой git-хука не должен ломать checkout: сообщения достаточно.
   await gitHook(args[2]).catch((error) => console.error(`YouGile: хук упал: ${error.message}`));
-} else if ((command === 'start' || command === 'status') && /^ONL-\d+$/.test(args[0])) {
+} else if (['start', 'status', 'prepare-close', 'close'].includes(command) && /^ONL-\d+$/.test(args[0])) {
   try {
     const task = await findTask(args[0]);
     if (command === 'start') await start(task);
+    else if (command === 'prepare-close') await prepareClose(task);
+    else if (command === 'close') await closeTask(task, args.slice(1));
     else console.log(`YouGile: ${describe(task)}`);
   } catch (error) {
-    console.error(command === 'start' ? `YouGile НЕ обновлён: ${error.message}`
-      : `YouGile: состояние ${args[0]} не получено: ${error.message}`);
+    console.error(command === 'start' ? `YouGile НЕ обновлён: ${error.message}` : `YouGile ${command} ${args[0]}: ${error.message}`);
     process.exit(1);
   }
 } else {
-  console.error('Использование: node scripts/yougile.mjs start|status ONL-<N>');
+  console.error('Использование: node scripts/yougile.mjs start|status|prepare-close|close ONL-<N>');
   process.exit(2);
 }
