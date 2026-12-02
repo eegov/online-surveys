@@ -13,6 +13,10 @@ metrics.md
 .env
 *.local
 
+# Claude Code: personal settings and session worktrees
+.claude/settings.local.json
+.claude/worktrees/
+
 # IDE
 .idea/
 *.iml
