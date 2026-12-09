@@ -1,6 +1,7 @@
 package io.github.eegov.surveys;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.eegov.surveys.submission.Answer;
 import io.github.eegov.surveys.submission.AnswerRepository;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.junit.jupiter.Container;
@@ -183,6 +185,75 @@ class DataModelIT {
         assertThat(countFor(deleted.getId())).containsExactly(0, 0, 0, 0);
         assertThat(countFor(kept.getId())).containsExactly(1, 1, 1, 1);
         assertThat(jdbcTemplate.queryForObject("select count(*) from users", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void deletingUserKeepsTheirSubmissionsToOtherSurveysWithoutAccount() {
+        User respondent = newUser("r@example.com");
+        Survey ownSurvey = fillSurvey(new Survey(respondent, "Свой"));
+        Survey otherSurvey = newSurvey();
+        Submission submission = submissions.save(new Submission(otherSurvey, "user:7", respondent, false));
+        entityManager.flush();
+
+        jdbcTemplate.update("delete from users where id = ?", respondent.getId());
+
+        assertThat(count("select count(*) from survey where id = ?", ownSurvey.getId())).isZero();
+        assertThat(jdbcTemplate.queryForMap("select user_id, respondent_key from submission where id = ?",
+                submission.getId()))
+                .containsEntry("user_id", null)
+                .containsEntry("respondent_key", "user:7");
+    }
+
+    @Test
+    void emailIsUniqueIgnoringCase() {
+        newUser("Same@Example.com");
+
+        assertThatThrownBy(() -> {
+            users.save(new User("same@example.com", "hash"));
+            entityManager.flush();
+        }).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void attemptLimitMustBePositive() {
+        Survey survey = new Survey(newUser("a@example.com"), "Опрос");
+        survey.setAttemptLimit(0);
+
+        assertThatThrownBy(() -> surveys.saveAndFlush(survey))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void textQuestionCannotAllowOther() {
+        Question question = new Question(newSurvey(), 1, QuestionType.TEXT, "Ваше мнение");
+        question.setAllowOther(true);
+
+        assertThatThrownBy(() -> questions.saveAndFlush(question))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void answerNeedsOptionOrText() {
+        Survey survey = newSurvey();
+        Question question = newQuestion(survey);
+        Submission submission = submissions.save(new Submission(survey, "cookie-uuid", null, false));
+
+        assertThatThrownBy(() -> answers.saveAndFlush(Answer.ofText(submission, question, null)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void answerOptionMustBelongToAnswerQuestion() {
+        Survey survey = newSurvey();
+        Question question = newQuestion(survey);
+        AnswerOption foreignOption = options.save(new AnswerOption(newQuestion(survey), 1, "Чужой"));
+        Long submissionId = submissions.save(new Submission(survey, "cookie-uuid", null, false)).getId();
+        entityManager.flush();
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "insert into answer (submission_id, question_id, option_id) values (?, ?, ?)",
+                submissionId, question.getId(), foreignOption.getId()))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test

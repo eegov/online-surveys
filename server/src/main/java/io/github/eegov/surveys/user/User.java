@@ -19,7 +19,8 @@ public class User {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true)
+    /** Уникален без учёта регистра: индекс по {@code lower(email)} в схеме. */
+    @Column(nullable = false)
     private String email;
 
     @Column(name = "password_hash", nullable = false)
