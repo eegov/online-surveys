@@ -1,8 +1,9 @@
 {
   "name": "online-surveys",
   "private": true,
-  "description": "Repository tooling: commit message checks (commitlint) and git hooks (husky)",
+  "description": "Repository tooling: one-command dev start, commit message checks (commitlint) and git hooks (husky)",
   "scripts": {
+    "dev": "node scripts/dev.mjs",
     "prepare": "husky"
   },
   "devDependencies": {

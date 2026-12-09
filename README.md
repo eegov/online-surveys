@@ -18,8 +18,18 @@ Web-приложение для создания и проведения онл�
 Нужны JDK 21, Node.js 24 и Docker.
 
 ```bash
-npm install                 # hook проверки сообщений коммитов
-docker compose up -d        # PostgreSQL на localhost:5432
+npm install   # один раз: hook проверки сообщений коммитов
+npm run dev   # PostgreSQL в Docker, сервер на http://localhost:8080, клиент на http://localhost:5173
+```
+
+`npm run dev` поднимает PostgreSQL из `compose.yaml`, при первом запуске ставит зависимости клиента и запускает
+сервер и клиент в одном окне, строки каждого помечены `[server]` и `[client]`. Ctrl+C останавливает сервер
+и клиент, контейнер базы остаётся работать (`docker compose down` его остановит).
+
+Те же шаги по отдельности:
+
+```bash
+docker compose up -d                     # PostgreSQL на localhost:5432
 cd server && ./mvnw spring-boot:run      # сервер на http://localhost:8080
 cd client && npm install && npm run dev  # клиент на http://localhost:5173
 ```
