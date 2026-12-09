@@ -86,7 +86,7 @@ class DataModelIT {
         survey.setDescription("Описание");
         survey.setStatus(SurveyStatus.PUBLISHED);
         survey.setAccessMode(AccessMode.AUTHENTICATED);
-        survey.setAttemptLimit(3);
+        survey.setAttemptLimit(2);
         Long id = surveys.save(survey).getId();
         reloadFromDatabase();
 
@@ -95,7 +95,7 @@ class DataModelIT {
         assertThat(read.getDescription()).isEqualTo("Описание");
         assertThat(read.getStatus()).isEqualTo(SurveyStatus.PUBLISHED);
         assertThat(read.getAccessMode()).isEqualTo(AccessMode.AUTHENTICATED);
-        assertThat(read.getAttemptLimit()).isEqualTo(3);
+        assertThat(read.getAttemptLimit()).isEqualTo(2);
         assertThat(read.getAuthor().getEmail()).isEqualTo("a@example.com");
     }
 
