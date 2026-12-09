@@ -1,0 +1,3 @@
+# Перенос карточки YouGile и секундомер при создании ветки задачи (scripts/yougile.mjs).
+# || true: checkout уже выполнен, сбой хука (например, нет node в PATH) не должен давать ему ненулевой код.
+node scripts/yougile.mjs git-hook "$@" || true

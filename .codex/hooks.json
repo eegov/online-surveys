@@ -1,0 +1,20 @@
+{
+  "description": "Те же хуки, что в .claude/settings.json, на тех же скриптах.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"$(git rev-parse --show-toplevel)/.claude/hooks/session-start.js\"" }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|apply_patch",
+        "hooks": [
+          { "type": "command", "command": "node \"$(git rev-parse --show-toplevel)/.claude/hooks/guard.js\" --codex" }
+        ]
+      }
+    ]
+  }
+}
