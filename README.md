@@ -63,13 +63,16 @@ java -jar target/survey-server.jar --spring.profiles.active=prod
 Проверка образов в отдельной сети, со своей базой и без занятых портов разработки. Блок выполняется
 в Bash из корня репозитория в подоболочке: при первой ошибке он останавливается, ожидание ограничено
 `SMOKE_TIMEOUT` секундами, а при выходе удаляются только сеть, контейнеры и теги образов, созданные этим
-запуском (по их ID и уникальным именам). Порт на `127.0.0.1` выбирает Docker, поэтому порты других копий не заняты.
+запуском (по их ID и уникальным именам). Метка запуска включает время, PID подоболочки и случайное число,
+а сеть с этим именем создаётся первой: Docker не создаёт вторую сеть с тем же именем, поэтому совпавшая метка
+останавливает запуск до сборки, а уже существующий тег тоже прерывает его. Порт на `127.0.0.1` выбирает Docker,
+поэтому порты других копий не заняты.
 
 ```bash
 (
   set -euo pipefail
   export MSYS_NO_PATHCONV=1  # Git Bash в Windows не переписывает пути внутри контейнера
-  run="surveys-smoke-$(date +%s)-$$"
+  run="surveys-smoke-$(date +%s)-$BASHPID-$RANDOM"
   timeout="${SMOKE_TIMEOUT:-120}"
   containers=() images=() net=""
   cleanup() {
@@ -106,11 +109,13 @@ java -jar target/survey-server.jar --spring.profiles.active=prod
     echo "$url: ${out##*$'\n'}"
   }
 
-  docker build -q -t "$run-server:local" server >/dev/null
-  images+=("$run-server:local")
-  docker build -q -t "$run-client:local" client >/dev/null
-  images+=("$run-client:local")
+  # Сеть первой: её имя занимает метку запуска, повтор метки завершит блок здесь, до сборки.
   net=$(docker network create "$run")
+  for part in server client; do
+    if docker image inspect "$run-$part:local" >/dev/null 2>&1; then echo "тег $run-$part:local уже есть" >&2; exit 1; fi
+    docker build -q -t "$run-$part:local" "$part" >/dev/null
+    images+=("$run-$part:local")
+  done
   start --name "$run-db" --network "$net" --tmpfs /var/lib/postgresql \
     -e POSTGRES_DB=surveys -e POSTGRES_USER=surveys -e POSTGRES_PASSWORD=smoke postgres:18-alpine
   db=$started
