@@ -60,24 +60,72 @@ java -jar target/survey-server.jar --spring.profiles.active=prod
 отдаёт `index.html`, запросы `/api/*` уходят на сервер по адресу из `API_UPSTREAM` (по умолчанию `server:8080`).
 Внутренний Caddy слушает только HTTP на порту 80; HTTPS и домен остаются за внешним прокси.
 
-Проверка образов в отдельной сети, со своей базой и без занятых портов разработки:
+Проверка образов в отдельной сети, со своей базой и без занятых портов разработки. Блок выполняется
+в Bash из корня репозитория в подоболочке: при первой ошибке он останавливается, ожидание ограничено
+`SMOKE_TIMEOUT` секундами, а при выходе удаляются только сеть, контейнеры и теги образов, созданные этим
+запуском (по их ID и уникальным именам). Порт на `127.0.0.1` выбирает Docker, поэтому порты других копий не заняты.
 
 ```bash
-docker build -t surveys-server:local server
-docker build -t surveys-client:local client
-docker network create surveys-smoke
-docker run -d --name surveys-smoke-db --network surveys-smoke --tmpfs /var/lib/postgresql \
-  -e POSTGRES_DB=surveys -e POSTGRES_USER=surveys -e POSTGRES_PASSWORD=smoke postgres:18-alpine
-until docker exec surveys-smoke-db pg_isready -U surveys -d surveys; do sleep 1; done
-docker run -d --name surveys-smoke-server --network surveys-smoke \
-  -e DB_URL=jdbc:postgresql://surveys-smoke-db:5432/surveys -e DB_USER=surveys -e DB_PASSWORD=smoke \
-  surveys-server:local
-docker run -d --name surveys-smoke-web --network surveys-smoke -p 127.0.0.1:18441:80 \
-  -e API_UPSTREAM=surveys-smoke-server:8080 surveys-client:local
-until docker logs surveys-smoke-server 2>&1 | grep -q 'Started SurveyApplication'; do sleep 1; done
-curl -i http://127.0.0.1:18441/            # 200, index.html
-curl -i http://127.0.0.1:18441/api/health  # 200, статус UP
-docker rm -f surveys-smoke-web surveys-smoke-server surveys-smoke-db && docker network rm surveys-smoke
+(
+  set -euo pipefail
+  export MSYS_NO_PATHCONV=1  # Git Bash в Windows не переписывает пути внутри контейнера
+  run="surveys-smoke-$(date +%s)-$$"
+  timeout="${SMOKE_TIMEOUT:-120}"
+  containers=() images=() net=""
+  cleanup() {
+    local status=$?
+    if ((${#containers[@]})); then docker rm -f "${containers[@]}" >/dev/null || status=1; fi
+    if [[ -n "$net" ]]; then docker network rm "$net" >/dev/null || status=1; fi
+    if ((${#images[@]})); then docker image rm "${images[@]}" >/dev/null || status=1; fi
+    if ((status == 0)); then echo "smoke: OK"; else echo "smoke: FAILED" >&2; fi
+    exit "$status"
+  }
+  trap cleanup EXIT
+  trap 'exit 130' INT TERM
+  # Повторяет проверку до успеха, но не дольше $timeout секунд и пока контейнер работает.
+  wait_for() {
+    local container=$1 deadline=$((SECONDS + timeout))
+    shift
+    until "$@" >/dev/null 2>&1; do
+      [[ "$(docker inspect -f '{{.State.Running}}' "$container")" == true ]] || { echo "$container остановлен" >&2; return 1; }
+      ((SECONDS < deadline)) || { echo "нет готовности за ${timeout} с: $*" >&2; return 1; }
+      sleep 1
+    done
+  }
+  # Контейнер сначала создаётся и попадает в список очистки, затем запускается; его ID в $started.
+  start() {
+    started=$(docker create "$@")
+    containers+=("$started")
+    docker start "$started" >/dev/null
+  }
+  # Код 200, нужный Content-Type и нужный текст в теле.
+  check() {
+    local url=$1 type=$2 text=$3 out
+    out=$(curl -sS --max-time 10 -w '\n%{http_code} %{content_type}' "$url")
+    [[ "${out##*$'\n'}" == "200 $type"* && "$out" == *"$text"* ]] || { echo "$url: ${out##*$'\n'}" >&2; return 1; }
+    echo "$url: ${out##*$'\n'}"
+  }
+
+  docker build -q -t "$run-server:local" server >/dev/null
+  images+=("$run-server:local")
+  docker build -q -t "$run-client:local" client >/dev/null
+  images+=("$run-client:local")
+  net=$(docker network create "$run")
+  start --name "$run-db" --network "$net" --tmpfs /var/lib/postgresql \
+    -e POSTGRES_DB=surveys -e POSTGRES_USER=surveys -e POSTGRES_PASSWORD=smoke postgres:18-alpine
+  db=$started
+  wait_for "$db" docker exec "$db" pg_isready -U surveys -d surveys
+  start --name "$run-server" --network "$net" \
+    -e DB_URL="jdbc:postgresql://$run-db:5432/surveys" -e DB_USER=surveys -e DB_PASSWORD=smoke "$run-server:local"
+  server=$started
+  start --name "$run-web" --network "$net" -p 127.0.0.1::80 -e API_UPSTREAM="$run-server:8080" "$run-client:local"
+  web=$started
+  base="http://$(docker port "$web" 80/tcp | head -n 1)"
+  wait_for "$server" curl -fsS --max-time 5 "$base/api/health"
+  check "$base/" text/html '<div id="root">'
+  check "$base/surveys" text/html '<div id="root">'
+  check "$base/api/health" application/json '"status":"UP"'
+)
 ```
 
 ## Проверки
