@@ -53,6 +53,32 @@ java -jar target/survey-server.jar --spring.profiles.active=prod
 Запускайте одну команду за раз. Активный профиль виден в журнале Spring Boot.
 Для проверки соединения откройте `http://localhost:8080/api/health`: статус `UP` и версия PostgreSQL подтверждают чтение из базы.
 
+## Docker-образы
+
+`server/Dockerfile` собирает jar без тестов (они идут в CI) и запускает его на JRE с профилем `prod`.
+`client/Dockerfile` собирает клиент и раздаёт его через Caddy (`client/Caddyfile`): адрес без файла
+отдаёт `index.html`, запросы `/api/*` уходят на сервер по адресу из `API_UPSTREAM` (по умолчанию `server:8080`).
+Внутренний Caddy слушает только HTTP на порту 80; HTTPS и домен остаются за внешним прокси.
+
+Проверка образов в отдельной сети, со своей базой и без занятых портов разработки:
+
+```bash
+docker build -t surveys-server:local server
+docker build -t surveys-client:local client
+docker network create surveys-smoke
+docker run -d --name surveys-smoke-db --network surveys-smoke --tmpfs /var/lib/postgresql \
+  -e POSTGRES_DB=surveys -e POSTGRES_USER=surveys -e POSTGRES_PASSWORD=smoke postgres:18-alpine
+until docker exec surveys-smoke-db pg_isready -U surveys -d surveys; do sleep 1; done
+docker run -d --name surveys-smoke-server --network surveys-smoke \
+  -e DB_URL=jdbc:postgresql://surveys-smoke-db:5432/surveys -e DB_USER=surveys -e DB_PASSWORD=smoke \
+  surveys-server:local
+docker run -d --name surveys-smoke-web --network surveys-smoke -p 127.0.0.1:18441:80 \
+  -e API_UPSTREAM=surveys-smoke-server:8080 surveys-client:local
+curl -i http://127.0.0.1:18441/            # 200, index.html
+curl -i http://127.0.0.1:18441/api/health  # 200, статус UP (после запуска сервера)
+docker rm -f surveys-smoke-web surveys-smoke-server surveys-smoke-db && docker network rm surveys-smoke
+```
+
 ## Проверки
 
 ```bash
