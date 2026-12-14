@@ -13,9 +13,11 @@ function csrf(token: string) {
   return empty();
 }
 
-afterEach(() => {
+function clearCsrf() {
   document.cookie = 'XSRF-TOKEN=; Max-Age=0; path=/';
-});
+}
+
+afterEach(clearCsrf);
 
 function renderAt(path: string) {
   return render(
@@ -166,31 +168,95 @@ describe('регистрация и вход', () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
-  it('не открывает опросы, если после входа /me вернул 401', async () => {
+  it('не открывает опросы после /me 401 и не возвращает предупреждение при новом входе на форму', async () => {
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(guest())
       .mockImplementationOnce(async () => csrf('one'))
       .mockResolvedValueOnce(Response.json(user))
-      .mockImplementationOnce(async () => csrf('two'))
       .mockResolvedValueOnce(guest());
     renderAt('/login');
     await submit();
     expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось подтвердить вход');
     expectPrivatePageHidden();
+    fireEvent.click(screen.getByRole('link', { name: 'Зарегистрироваться' }));
+    fireEvent.click(await screen.findByRole('link', { name: 'Войти' }));
+    expect(await screen.findByRole('heading', { name: 'Вход' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expectPrivatePageHidden();
   });
 });
 
-describe('смена сессии', () => {
-  it('после выхода скрывает данные, не дожидаясь нового CSRF-токена', async () => {
-    vi.spyOn(globalThis, 'fetch')
+describe('CSRF при смене сессии', () => {
+  it('при немедленном входе после выхода запрашивает один новый токен и ждёт его до POST', async () => {
+    let issueToken!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      issueToken = resolve;
+    });
+    const request = vi
+      .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(Response.json(user))
       .mockImplementationOnce(async () => csrf('session'))
-      .mockResolvedValueOnce(empty())
-      .mockImplementationOnce(() => new Promise<Response>(() => {}));
+      .mockImplementationOnce(async () => {
+        clearCsrf();
+        return empty();
+      })
+      .mockReturnValueOnce(pending)
+      .mockImplementationOnce(async () => {
+        clearCsrf();
+        return Response.json(user);
+      })
+      .mockResolvedValueOnce(Response.json(user));
+
+    renderAt('/surveys');
+    fireEvent.click(await screen.findByRole('button', { name: 'Выйти' }));
+    await submit();
+    expect(document.cookie).not.toContain('XSRF-TOKEN=');
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(request).toHaveBeenLastCalledWith('/api/auth/csrf', { cache: 'no-store' });
+    expect(screen.getByRole('button', { name: 'Отправляем…' })).toBeDisabled();
+    issueToken(csrf('fresh'));
+    expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeInTheDocument();
+    expect(request).toHaveBeenNthCalledWith(5, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'X-XSRF-TOKEN': 'fresh', 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials),
+    });
+    expect(request).toHaveBeenCalledTimes(6);
+    expect(request).toHaveBeenLastCalledWith('/api/auth/me', expect.anything());
+  });
+
+  it('после выхода скрывает данные без фонового запроса CSRF-токена', async () => {
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(user))
+      .mockImplementationOnce(async () => csrf('session'))
+      .mockResolvedValueOnce(empty());
     renderAt('/surveys');
     fireEvent.click(await screen.findByRole('button', { name: 'Выйти' }));
     expect(await screen.findByRole('heading', { name: 'Вход' })).toBeInTheDocument();
     expectPrivatePageHidden();
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('смена сессии', () => {
+  it('при сбое /me после входа повторяет только проверку сессии', async () => {
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(guest())
+      .mockImplementationOnce(async () => csrf('guest'))
+      .mockResolvedValueOnce(Response.json(user))
+      .mockRejectedValueOnce(new TypeError('network'))
+      .mockResolvedValueOnce(Response.json(user));
+    renderAt('/login');
+    await submit();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось проверить сессию');
+    expectPrivatePageHidden();
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить проверку' }));
+    expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeInTheDocument();
+    expect(request.mock.calls.map(([url]) => url)).toEqual(
+      ['me', 'csrf', 'login', 'me', 'me'].map((path) => '/api/auth/' + path),
+    );
   });
 
   it('подтверждает вход, обновляет токен и закрывает опросы после выхода', async () => {
@@ -199,11 +265,12 @@ describe('смена сессии', () => {
       .mockResolvedValueOnce(guest())
       .mockImplementationOnce(async () => csrf('guest'))
       .mockResolvedValueOnce(Response.json(user))
-      .mockImplementationOnce(async () => csrf('session'))
       .mockResolvedValueOnce(Response.json(user))
       .mockImplementationOnce(async () => csrf('session'))
-      .mockResolvedValueOnce(empty())
-      .mockImplementationOnce(async () => csrf('new'));
+      .mockImplementationOnce(async () => {
+        clearCsrf();
+        return empty();
+      });
     renderAt('/surveys');
     await submit();
     expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeInTheDocument();
@@ -217,16 +284,14 @@ describe('смена сессии', () => {
     expect(await screen.findByRole('heading', { name: 'Вход' })).toBeInTheDocument();
     expectPrivatePageHidden();
     expect(request.mock.calls.map(([url]) => url)).toEqual(
-      ['me', 'csrf', 'login', 'csrf', 'me', 'csrf', 'logout', 'csrf'].map(
-        (path) => '/api/auth/' + path,
-      ),
+      ['me', 'csrf', 'login', 'me', 'csrf', 'logout'].map((path) => '/api/auth/' + path),
     );
-    expect(request).toHaveBeenNthCalledWith(7, '/api/auth/logout', {
+    expect(request).toHaveBeenNthCalledWith(6, '/api/auth/logout', {
       method: 'POST',
       headers: { 'X-XSRF-TOKEN': 'session' },
       body: undefined,
     });
-    expect(document.cookie).toContain('XSRF-TOKEN=new');
+    expect(document.cookie).not.toContain('XSRF-TOKEN=');
     expect(screen.getByLabelText('Пароль')).toHaveValue('');
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
@@ -238,8 +303,7 @@ describe('смена сессии', () => {
       .mockImplementationOnce(async () => csrf('first'))
       .mockResolvedValueOnce(new Response('internal details', { status: 500 }))
       .mockImplementationOnce(async () => csrf('second'))
-      .mockResolvedValueOnce(guest())
-      .mockRejectedValueOnce(new TypeError('network'));
+      .mockResolvedValueOnce(guest());
     renderAt('/login');
     fireEvent.click(await screen.findByRole('button', { name: 'Выйти' }));
     const alert = await screen.findByRole('alert');

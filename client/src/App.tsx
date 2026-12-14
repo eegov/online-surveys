@@ -1,37 +1,45 @@
+import { useState } from 'react';
 import { Navigate, Outlet, Route, Routes } from 'react-router';
 import { Layout } from './components/Layout';
 import { AuthPage } from './pages/AuthPage';
 import { HomePage, NotFoundPage, SurveysPage } from './pages/pages';
-import { useSession } from './useSession';
+import { useSession, type Session } from './useSession';
+
+function LoginRoute({ session, checkSession }: { session: Session; checkSession: () => void }) {
+  const [submitted, setSubmitted] = useState(false);
+  if (session.kind === 'authenticated') return <Navigate to="/surveys" replace />;
+  if (session.kind !== 'guest') return null;
+
+  function confirmLogin() {
+    setSubmitted(true);
+    checkSession();
+  }
+
+  return <AuthPage mode="login" onLogin={confirmLogin} loginFailed={submitted} />;
+}
 
 export default function App() {
-  const { session, retry, onLogin, onLogout } = useSession();
+  const { session, checkSession, onLogout } = useSession();
   const signedIn = session.kind === 'authenticated';
   const ready = signedIn || session.kind === 'guest';
 
   return (
     <Routes>
-      <Route element={<Layout session={session} retry={retry} onLogout={onLogout} />}>
+      <Route element={<Layout session={session} retry={checkSession} onLogout={onLogout} />}>
         <Route index element={<HomePage />} />
+        <Route
+          path="login"
+          element={<LoginRoute session={session} checkSession={checkSession} />}
+        />
         <Route element={ready ? <Outlet /> : <></>}>
           <Route
             path="surveys"
             element={signedIn ? <SurveysPage /> : <Navigate to="/login" replace />}
           />
-          <Route element={signedIn ? <Navigate to="/surveys" replace /> : <Outlet />}>
-            <Route
-              path="login"
-              element={
-                <AuthPage
-                  key="login"
-                  mode="login"
-                  onLogin={onLogin}
-                  loginFailed={session.kind === 'guest' && session.loginFailed}
-                />
-              }
-            />
-            <Route path="register" element={<AuthPage key="register" mode="register" />} />
-          </Route>
+          <Route
+            path="register"
+            element={signedIn ? <Navigate to="/surveys" replace /> : <AuthPage mode="register" />}
+          />
         </Route>
         <Route path="*" element={<NotFoundPage />} />
       </Route>

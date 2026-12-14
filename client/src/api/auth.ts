@@ -80,11 +80,6 @@ async function post(action: keyof typeof success, credentials?: Credentials) {
   if (!expired && response.status !== success[action]) throw await responseError(response);
   if (expired) await response.text();
   if (action === 'login') await readUser(response);
-
-  if (action !== 'register') {
-    // Не задерживаем выход и проверку /me. Перед следующим POST запросим токен снова.
-    void csrfToken().catch(() => undefined);
-  }
 }
 
 export const register = (credentials: Credentials) => post('register', credentials);
