@@ -43,7 +43,9 @@ function useSorting<T extends { id: string | number }>(
     const [item] = next.splice(from, 1);
     next.splice(to, 0, item);
     onChange(next);
-    announce(kind + ' ' + (from + 1) + ' перемещён на позицию ' + (to + 1));
+    const position = kind + ' ' + (from + 1) + ' перемещён на позицию ' + (to + 1);
+    // При повторе той же перестановки текст в области статуса тоже должен измениться.
+    announce((previous) => (previous === position ? position + ' из ' + items.length : position));
   }
   function end() {
     source.current = null;
@@ -146,7 +148,7 @@ export function OrderedList<T extends { id: string | number }>({
           );
         })}
       </div>
-      <span className={styles.hidden} role="status">
+      <span className={styles.hidden} role="status" aria-atomic="true">
         {sort.message}
       </span>
       <button type="button" ref={add} onClick={append}>

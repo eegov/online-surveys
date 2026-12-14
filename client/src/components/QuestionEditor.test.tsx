@@ -126,6 +126,42 @@ describe('Редактирование', () => {
   });
 });
 
+describe('Объявления о перестановке при одинаковых названиях', () => {
+  const identical = initial.map((item) => ({
+    ...item,
+    text: 'Вопрос',
+    options: item.options.map((option) => ({ ...option, text: 'Ответ' })),
+  }));
+
+  it('обновляет статус при каждом переносе второго вопроса на первое место', () => {
+    const { saved } = edit(identical);
+    click('Переместить вопрос 2 вверх', 2);
+    const status = screen.getByText(/Вопрос 2 перемещён на позицию 1/);
+    const first = status.textContent;
+    expect(saved()[0].id).toBe(identical[1].id);
+    click('Переместить вопрос 2 вверх', 2);
+    expect(saved()).toEqual(identical);
+    expect(status).toHaveTextContent(/Вопрос 2 перемещён на позицию 1/);
+    expect(status.textContent).not.toBe(first);
+  });
+
+  it('обновляет статус при каждом переносе второго варианта на первое место', () => {
+    const { saved } = edit(identical);
+    const status = question(1).getByRole('status');
+    let previous: string | null = '';
+    for (const index of [1, 0, 1]) {
+      click('Переместить вариант 2 вверх');
+      expect(saved()[0].options[0].id).toBe(identical[0].options[index].id);
+      expect(status).toHaveTextContent(/Вариант 2 перемещён на позицию 1/);
+      expect(status.textContent).not.toBe(previous);
+      previous = status.textContent;
+    }
+    click('Переместить вариант 1 вверх');
+    expect(status.textContent).toBe(previous);
+    expect(question(2).getByRole('status')).toBeEmptyDOMElement();
+  });
+});
+
 describe('Порядок', () => {
   it('открывает сохранённый порядок вопросов и вариантов для повторного редактирования', () => {
     const { saved, unmount } = edit();
