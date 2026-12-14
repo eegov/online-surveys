@@ -74,8 +74,9 @@ docker run -d --name surveys-smoke-server --network surveys-smoke \
   surveys-server:local
 docker run -d --name surveys-smoke-web --network surveys-smoke -p 127.0.0.1:18441:80 \
   -e API_UPSTREAM=surveys-smoke-server:8080 surveys-client:local
+until docker logs surveys-smoke-server 2>&1 | grep -q 'Started SurveyApplication'; do sleep 1; done
 curl -i http://127.0.0.1:18441/            # 200, index.html
-curl -i http://127.0.0.1:18441/api/health  # 200, статус UP (после запуска сервера)
+curl -i http://127.0.0.1:18441/api/health  # 200, статус UP
 docker rm -f surveys-smoke-web surveys-smoke-server surveys-smoke-db && docker network rm surveys-smoke
 ```
 
