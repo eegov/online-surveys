@@ -28,12 +28,8 @@ async function responseError(response: Response) {
   return new AuthError('Сервер не смог выполнить запрос. Попробуйте ещё раз.');
 }
 
-export async function currentUser(signal: AbortSignal): Promise<User | null> {
-  const response = await fetch(`${base}/me`, { signal, cache: 'no-store' });
-  if (response.status === 401) return null;
-  if (response.status !== 200) throw await responseError(response);
-
-  const user = await response.json();
+async function readUser(response: Response): Promise<User> {
+  const user = await response.json().catch(() => null);
   if (
     (typeof user?.id !== 'number' && typeof user?.id !== 'string') ||
     typeof user.email !== 'string' ||
@@ -42,6 +38,17 @@ export async function currentUser(signal: AbortSignal): Promise<User | null> {
     throw new AuthError('Не удалось проверить данные пользователя.');
   }
   return { id: user.id, email: user.email };
+}
+
+export async function currentUser(signal: AbortSignal): Promise<User | null> {
+  const response = await fetch(`${base}/me`, { signal, cache: 'no-store' });
+  if (response.status === 401) {
+    // Завершаем чтение до смены состояния и отмены запроса в cleanup эффекта.
+    await response.text();
+    return null;
+  }
+  if (response.status !== 200) throw await responseError(response);
+  return readUser(response);
 }
 
 async function csrfToken() {
@@ -71,6 +78,8 @@ async function post(action: keyof typeof success, credentials?: Credentials) {
   });
   const expired = action === 'logout' && response.status === 401;
   if (!expired && response.status !== success[action]) throw await responseError(response);
+  if (expired) await response.text();
+  if (action === 'login') await readUser(response);
 
   if (action !== 'register') {
     // Не задерживаем выход и проверку /me. Перед следующим POST запросим токен снова.

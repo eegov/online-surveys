@@ -38,6 +38,18 @@ function expectPrivatePageHidden() {
 }
 
 describe('проверка сессии', () => {
+  it('дочитывает ответ гостевой сессии до показа формы входа', async () => {
+    const response = Response.json(
+      { code: 'UNAUTHORIZED', message: 'Требуется вход в систему' },
+      { status: 401 },
+    );
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(response);
+    renderAt('/surveys');
+    expect(await screen.findByRole('heading', { name: 'Вход' })).toBeInTheDocument();
+    expect(response.bodyUsed).toBe(true);
+    expectPrivatePageHidden();
+  });
+
   it('показывает статус БД на главной независимо от ошибки проверки сессии', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) =>
       path === '/api/health'
@@ -88,6 +100,19 @@ describe('проверка сессии', () => {
 });
 
 describe('регистрация и вход', () => {
+  it('не подтверждает вход при некорректном теле ответа /login с кодом 200', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(guest())
+      .mockImplementationOnce(async () => csrf('guest'))
+      .mockResolvedValueOnce(Response.json({}));
+    renderAt('/login');
+    await submit();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Не удалось проверить данные пользователя',
+    );
+    expectPrivatePageHidden();
+  });
+
   it('регистрирует без автовхода и открывает чистую форму по ссылке', async () => {
     const request = vi
       .spyOn(globalThis, 'fetch')
