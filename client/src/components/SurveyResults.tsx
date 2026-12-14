@@ -1,0 +1,133 @@
+import styles from './SurveyResults.module.css';
+
+interface DistributionRow {
+  text: string;
+  count: number;
+  // Проценты от 0 до 100 приходят с сервера вместе с основанием расчёта.
+  percentage: number;
+}
+
+interface ChoiceResult {
+  type: 'SINGLE_CHOICE' | 'MULTIPLE_CHOICE';
+  percentageBase: 'SUBMISSIONS' | 'ANSWERS';
+  distribution: readonly DistributionRow[];
+  otherAnswers?: readonly string[];
+}
+
+type QuestionResult = { id: number; text: string } & (
+  ChoiceResult | { type: 'TEXT'; answers: readonly string[] }
+);
+
+export interface SurveyResultsData {
+  title: string;
+  completedCount: number;
+  questions: readonly QuestionResult[];
+}
+
+export type SurveyResultsProps =
+  | { status: 'loading' }
+  | { status: 'forbidden' }
+  | { status: 'error'; onRetry: () => void }
+  | { status: 'ready'; data: SurveyResultsData };
+
+const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 20 });
+const plurals = new Intl.PluralRules('ru-RU');
+
+function quantity(value: number, one: string, few: string, many: string) {
+  const form = plurals.select(value);
+  return number.format(value) + ' ' + (form === 'one' ? one : form === 'few' ? few : many);
+}
+
+function TextAnswers({ answers }: { answers: readonly string[] }) {
+  if (!answers.length) return <p>На этот вопрос пока нет ответов.</p>;
+  return (
+    <ul className={styles.answers}>
+      {answers.map((answer, index) => (
+        <li key={index}>{answer}</li>
+      ))}
+    </ul>
+  );
+}
+
+function Distribution({ result }: { result: ChoiceResult }) {
+  const { distribution, percentageBase, otherAnswers } = result;
+  return (
+    <>
+      {distribution.length > 0 && (
+        <>
+          <p className={styles.basis}>
+            {percentageBase === 'SUBMISSIONS'
+              ? 'Доля от числа прохождений'
+              : 'Доля от числа ответов'}
+          </p>
+          <dl className={styles.chart}>
+            {distribution.map(({ text, count, percentage }, index) => (
+              <div key={index} className={styles.row}>
+                <dt>{text}</dt>
+                <dd className={styles.values}>
+                  <span>{quantity(count, 'ответ', 'ответа', 'ответов')}</span>
+                  <strong>{number.format(percentage)}&nbsp;%</strong>
+                </dd>
+                <dd className={styles.track} aria-hidden="true">
+                  <div style={{ width: percentage + '%' }} />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      )}
+      {otherAnswers?.length ? (
+        <>
+          <h3>Ответы в поле «Другое»</h3>
+          <TextAnswers answers={otherAnswers} />
+        </>
+      ) : null}
+      {!distribution.length && !otherAnswers?.length && <p>На этот вопрос пока нет ответов.</p>}
+    </>
+  );
+}
+
+function Results({ data }: { data: SurveyResultsData }) {
+  return (
+    <>
+      <h1>Результаты опроса «{data.title}»</h1>
+      {data.completedCount === 0 ? (
+        <p role="status">Этот опрос пока никто не прошёл.</p>
+      ) : (
+        <>
+          <p>{quantity(data.completedCount, 'прохождение', 'прохождения', 'прохождений')}</p>
+          {data.questions.map((result, index) => (
+            <section key={result.id} className={styles.question}>
+              <h2>
+                {index + 1}. {result.text}
+              </h2>
+              {result.type === 'TEXT' ? (
+                <TextAnswers answers={result.answers} />
+              ) : (
+                <Distribution result={result} />
+              )}
+            </section>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
+export function SurveyResults(props: SurveyResultsProps) {
+  return (
+    <section className={styles.results} aria-label="Результаты опроса">
+      {props.status === 'ready' && <Results data={props.data} />}
+      {props.status === 'loading' && <p role="status">Загружаем результаты…</p>}
+      {props.status === 'forbidden' && <p role="alert">Нет доступа к результатам опроса.</p>}
+      {props.status === 'error' && (
+        <>
+          <p role="alert">Не удалось загрузить результаты опроса.</p>
+          <button type="button" onClick={props.onRetry}>
+            Попробовать ещё раз
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
