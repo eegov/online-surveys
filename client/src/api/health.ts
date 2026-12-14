@@ -1,4 +1,4 @@
-import { responseError, unexpectedResponse } from './errors';
+import { readJson, responseError, unexpectedResponse } from './errors';
 
 export interface HealthStatus {
   status: 'UP' | 'DOWN';
@@ -12,7 +12,7 @@ export async function fetchHealth(): Promise<HealthStatus> {
     throw await responseError(response);
   }
 
-  const body = await response.json().catch(() => null);
+  const body = await readJson(response);
   const expected = response.status === 200 ? 'UP' : 'DOWN';
   if (body?.status === expected && typeof body.database === 'string' && body.database.trim()) {
     return { status: expected, database: body.database };

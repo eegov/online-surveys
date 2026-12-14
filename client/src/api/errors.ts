@@ -25,6 +25,16 @@ export function unexpectedResponse(status: number) {
   );
 }
 
+export async function readJson(response: Response) {
+  try {
+    return await response.json();
+  } catch (error) {
+    // Для 5xx сбой сервера уже известен из заголовков, даже если тело недоступно.
+    if (error instanceof SyntaxError || response.status >= 500) return null;
+    throw error;
+  }
+}
+
 /** Доверяем сообщению только для согласованной пары HTTP-статуса и кода ошибки. */
 export async function responseError(response: Response): Promise<ApiError> {
   const { status } = response;
@@ -39,7 +49,7 @@ export async function responseError(response: Response): Promise<ApiError> {
   const allowed = clientErrors.get(status);
   if (!allowed) return unexpectedResponse(status);
 
-  const body = await response.json().catch(() => null);
+  const body = await readJson(response);
   if (
     !allowed.includes(body?.code) ||
     typeof body.message !== 'string' ||
