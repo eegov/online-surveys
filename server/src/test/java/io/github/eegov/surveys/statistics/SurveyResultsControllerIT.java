@@ -11,6 +11,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -79,7 +80,8 @@ class SurveyResultsControllerIT {
 
     @Test
     void authorGetsPrivateResultsWithoutTestSubmissions() throws Exception {
-        HttpResponse<String> response = prepareSurvey().get(RESULTS);
+        Browser owner = prepareSurvey();
+        HttpResponse<String> response = owner.results(RESULTS, owner.currentId());
 
         assertThat(response.statusCode()).isEqualTo(HttpStatus.OK.value());
         assertThat(response.headers().firstValue("Cache-Control")).hasValueSatisfying(
@@ -115,9 +117,59 @@ class SurveyResultsControllerIT {
     void foreignAndMissingSurveysReturnTheSameError() throws Exception {
         prepareSurvey();
         Browser other = loggedIn("other@example.com");
-        assertError(other.get(RESULTS), HttpStatus.NOT_FOUND);
-        assertError(other.get("/api/surveys/11/results"), HttpStatus.NOT_FOUND);
-        assertError(other.get("/api/surveys/bad/results"), HttpStatus.BAD_REQUEST);
+        String id = other.currentId();
+        assertError(other.results(RESULTS, id), HttpStatus.NOT_FOUND);
+        assertError(other.results("/api/surveys/11/results", id), HttpStatus.NOT_FOUND);
+        assertError(other.results("/api/surveys/bad/results", id), HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void resultsBetweenTwoChecksOfAnotherAccountAreRejected() throws Exception {
+        Browser owner = prepareSurvey();
+        Browser visitor = loggedIn("visitor@example.com");
+        String initial = visitor.currentId();
+        HttpResponse<String> reply = owner.results(RESULTS, initial);
+        assertThat(visitor.currentId()).isEqualTo(initial);
+
+        assertChanged(reply);
+        assertThat(owner.results(RESULTS, owner.currentId()).statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertError(visitor.results(RESULTS, initial), HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void expectedAccountMustBeOnePositiveDecimalLong() throws Exception {
+        Browser owner = prepareSurvey();
+        String id = owner.currentId();
+        assertError(owner.results(RESULTS), HttpStatus.BAD_REQUEST);
+        for (String invalid : List.of("", "0", "0" + id, "+" + id, "-1", "1.0", "null", id + "," + id,
+                "9223372036854775808")) {
+            assertError(owner.results(RESULTS, invalid), HttpStatus.BAD_REQUEST);
+        }
+        assertError(owner.results(RESULTS, id, id), HttpStatus.BAD_REQUEST);
+        assertError(owner.results(RESULTS, id, "42"), HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void adjacentLongIdsAreComparedExactly() throws Exception {
+        Browser owner = loggedIn("large@example.com", Long.MAX_VALUE);
+        Browser visitor = loggedIn("adjacent@example.com", Long.MAX_VALUE - 1);
+        jdbcTemplate.update("insert into survey(id, author_id, title) values (10, ?, 'Обед')", Long.MAX_VALUE);
+        String id = Long.toString(Long.MAX_VALUE);
+        String adjacent = Long.toString(Long.MAX_VALUE - 1);
+
+        assertThat(owner.results(RESULTS, id).statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertChanged(owner.results(RESULTS, adjacent));
+        assertChanged(visitor.results(RESULTS, id));
+        assertError(visitor.results(RESULTS, adjacent), HttpStatus.NOT_FOUND);
+    }
+
+    private void assertChanged(HttpResponse<String> response) {
+        assertThat(response.statusCode()).isEqualTo(HttpStatus.CONFLICT.value());
+        assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(
+                value -> assertThat(value).startsWith("application/json"));
+        assertThat(jsonMapper.readTree(response.body())).isEqualTo(jsonMapper.readTree("""
+                {"code":"SESSION_CHANGED","message":"Аккаунт изменился"}
+                """));
     }
 
     private void assertError(HttpResponse<String> response, HttpStatus status) {
@@ -129,11 +181,18 @@ class SurveyResultsControllerIT {
     }
 
     private Browser loggedIn(String email) throws Exception {
+        return loggedIn(email, null);
+    }
+
+    private Browser loggedIn(String email, Long id) throws Exception {
         Browser browser = new Browser();
         browser.fetchCsrfToken();
         String credentials = jsonMapper.writeValueAsString(
                 Map.of("email", email, "password", "secret-password"));
         assertThat(browser.post("/api/auth/register", credentials).statusCode()).isEqualTo(HttpStatus.CREATED.value());
+        if (id != null) {
+            jdbcTemplate.update("update users set id = ? where email = ?", id, email);
+        }
         assertThat(browser.post("/api/auth/login", credentials).statusCode()).isEqualTo(HttpStatus.OK.value());
         return browser;
     }
@@ -154,6 +213,20 @@ class SurveyResultsControllerIT {
 
         HttpResponse<String> get(String path) throws IOException, InterruptedException {
             return send(HttpRequest.newBuilder(uri(path)).GET());
+        }
+
+        String currentId() throws IOException, InterruptedException {
+            HttpResponse<String> response = get("/api/auth/me");
+            assertThat(response.statusCode()).isEqualTo(HttpStatus.OK.value());
+            return jsonMapper.readTree(response.body()).get("id").asString();
+        }
+
+        HttpResponse<String> results(String path, String... ids) throws IOException, InterruptedException {
+            HttpRequest.Builder request = HttpRequest.newBuilder(uri(path)).GET();
+            for (String id : ids) {
+                request.header("X-Expected-User-Id", id);
+            }
+            return send(request);
         }
 
         HttpResponse<String> post(String path, String json) throws IOException, InterruptedException {
