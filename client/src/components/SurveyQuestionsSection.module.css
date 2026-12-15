@@ -33,7 +33,7 @@
   margin-top: 1.25rem;
 }
 
-.actions button {
+.actions button[type='submit'] {
   box-sizing: border-box;
   min-height: 44px;
   padding: 0.5rem 1rem;
@@ -56,7 +56,7 @@
 }
 
 .retry {
-  margin-top: 0.75rem;
+  box-sizing: border-box;
   min-height: 44px;
   padding: 0.5rem 1rem;
   border: 1px solid #818b98;

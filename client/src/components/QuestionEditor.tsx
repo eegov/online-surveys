@@ -18,6 +18,7 @@ interface QuestionEditorProps {
   // Родитель передаёт вопросы и варианты в порядке показа и сохраняет новый порядок.
   questions: readonly ChoiceQuestion[];
   onChange: (questions: ChoiceQuestion[]) => void;
+  disabled?: boolean;
 }
 
 function createOption(): AnswerOption {
@@ -101,9 +102,11 @@ function EditorText({
 function QuestionFields({
   question,
   update,
+  disabled,
 }: {
   question: ChoiceQuestion;
   update: (question: ChoiceQuestion) => void;
+  disabled: boolean;
 }) {
   return (
     <>
@@ -131,6 +134,7 @@ function QuestionFields({
         kind="Вариант"
         items={question.options}
         create={createOption}
+        disabled={disabled}
         onChange={(options) => update({ ...question, options })}
       >
         {(option, change, label) => (
@@ -145,11 +149,19 @@ function QuestionFields({
   );
 }
 
-export function QuestionEditor({ questions, onChange }: QuestionEditorProps) {
+export function QuestionEditor({ questions, onChange, disabled = false }: QuestionEditorProps) {
   return (
     <div className={styles.editor}>
-      <OrderedList kind="Вопрос" items={questions} create={createQuestion} onChange={onChange}>
-        {(question, update) => <QuestionFields question={question} update={update} />}
+      <OrderedList
+        kind="Вопрос"
+        items={questions}
+        create={createQuestion}
+        disabled={disabled}
+        onChange={onChange}
+      >
+        {(question, update) => (
+          <QuestionFields question={question} update={update} disabled={disabled} />
+        )}
       </OrderedList>
     </div>
   );

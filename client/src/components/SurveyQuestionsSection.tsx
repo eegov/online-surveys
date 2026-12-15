@@ -9,10 +9,13 @@ import {
   type SetStateAction,
 } from 'react';
 import {
+  hasQuestionChanges,
+  isQuestionConflict,
   isQuestionSessionExpired,
   loadQuestions,
   questionMessage,
   syncSurveyQuestions,
+  type QuestionEditorStatus,
   type ServerQuestion,
 } from '../api/questions';
 import { QuestionEditor, type ChoiceQuestion } from './QuestionEditor';
@@ -21,6 +24,8 @@ import styles from './SurveyQuestionsSection.module.css';
 interface SurveyQuestionsSectionProps {
   surveyId: string;
   onExpired: () => void;
+  onStatusChange?: (status: QuestionEditorStatus) => void;
+  disabled?: boolean;
 }
 
 type ReadyState = {
@@ -29,6 +34,7 @@ type ReadyState = {
   questions: ChoiceQuestion[];
   baseline: ServerQuestion[];
   saving: boolean;
+  conflict: boolean;
   saveError: string;
   savedNotice: string;
 };
@@ -66,7 +72,7 @@ async function performSave({
   controllerRef,
 }: SaveDeps) {
   savingRef.current = true;
-  patchReady(setState, surveyId, { saving: true, saveError: '', savedNotice: '' });
+  patchReady(setState, surveyId, { saving: true, conflict: false, saveError: '', savedNotice: '' });
   const controller = new AbortController();
   controllerRef.current = controller;
 
@@ -87,6 +93,7 @@ async function performSave({
       questions: result.questions,
       baseline: result.questions,
       saving: false,
+      conflict: false,
       saveError: '',
       savedNotice: result.changed ? 'Вопросы сохранены.' : 'Изменений нет.',
     });
@@ -98,6 +105,7 @@ async function performSave({
     }
     patchReady(setState, surveyId, {
       saving: false,
+      conflict: isQuestionConflict(error),
       saveError: questionMessage(error, 'Не удалось сохранить вопросы опроса.'),
       savedNotice: '',
     });
@@ -109,12 +117,27 @@ async function performSave({
   }
 }
 
-function useSurveyQuestions(surveyId: string, onExpired: () => void) {
-  const [state, setState] = useState<SectionState>({ surveyId, status: 'loading' });
-  const [reloadCount, setReloadCount] = useState(0);
-  const savingRef = useRef(false);
-  const controllerRef = useRef<AbortController | null>(null);
+function buildReadyState(surveyId: string, loaded: ServerQuestion[]): ReadyState {
+  return {
+    surveyId,
+    status: 'ready',
+    questions: loaded,
+    baseline: loaded,
+    saving: false,
+    conflict: false,
+    saveError: '',
+    savedNotice: '',
+  };
+}
 
+function useLoadEffect(
+  surveyId: string,
+  reloadCount: number,
+  onExpired: () => void,
+  setState: Dispatch<SetStateAction<SectionState>>,
+  savingRef: MutableRefObject<boolean>,
+  controllerRef: MutableRefObject<AbortController | null>,
+) {
   useEffect(() => {
     controllerRef.current?.abort();
     controllerRef.current = null;
@@ -124,16 +147,7 @@ function useSurveyQuestions(surveyId: string, onExpired: () => void) {
     let active = true;
     loadQuestions(surveyId, controller.signal)
       .then((loaded) => {
-        if (!active || controller.signal.aborted) return;
-        setState({
-          surveyId,
-          status: 'ready',
-          questions: loaded,
-          baseline: loaded,
-          saving: false,
-          saveError: '',
-          savedNotice: '',
-        });
+        if (active && !controller.signal.aborted) setState(buildReadyState(surveyId, loaded));
       })
       .catch((error: unknown) => {
         if (!active || controller.signal.aborted) return;
@@ -155,23 +169,57 @@ function useSurveyQuestions(surveyId: string, onExpired: () => void) {
       controllerRef.current = null;
       savingRef.current = false;
     };
-  }, [surveyId, reloadCount, onExpired]);
+  }, [surveyId, reloadCount, onExpired, setState, savingRef, controllerRef]);
+}
+
+function useSurveyQuestions(
+  surveyId: string,
+  onExpired: () => void,
+  onStatusChange?: (status: QuestionEditorStatus) => void,
+  disabled = false,
+) {
+  const [state, setState] = useState<SectionState>({ surveyId, status: 'loading' });
+  const [reloadCount, setReloadCount] = useState(0);
+  const savingRef = useRef(false);
+  const controllerRef = useRef<AbortController | null>(null);
+
+  useLoadEffect(surveyId, reloadCount, onExpired, setState, savingRef, controllerRef);
 
   const current: SectionState =
     state.surveyId === surveyId ? state : { surveyId, status: 'loading' };
 
+  const dirty =
+    current.status === 'ready' && hasQuestionChanges(current.questions, current.baseline);
+  const saving = current.status === 'ready' && current.saving;
+  const hasError = current.status === 'ready' && (!!current.saveError || current.conflict);
+
+  useEffect(() => {
+    onStatusChange?.({ dirty, saving, hasError });
+  }, [dirty, saving, hasError, onStatusChange]);
+
+  useEffect(
+    () => () => onStatusChange?.({ dirty: false, saving: false, hasError: false }),
+    [onStatusChange],
+  );
+
   function updateQuestions(next: ChoiceQuestion[]) {
-    patchReady(setState, surveyId, { questions: next, saveError: '', savedNotice: '' });
+    if (savingRef.current || disabled) return;
+    patchReady(setState, surveyId, {
+      questions: next,
+      saveError: current.status === 'ready' && current.conflict ? current.saveError : '',
+      savedNotice: '',
+    });
   }
 
   function retryLoad() {
+    if (savingRef.current || disabled) return;
     setState({ surveyId, status: 'loading' });
     setReloadCount((count) => count + 1);
   }
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (savingRef.current || current.status !== 'ready') return;
+    if (savingRef.current || disabled || current.status !== 'ready' || current.conflict) return;
     if (current.questions.some((question) => question.options.length === 0)) {
       patchReady(setState, surveyId, {
         saveError: 'Добавьте хотя бы один вариант ответа.',
@@ -185,9 +233,65 @@ function useSurveyQuestions(surveyId: string, onExpired: () => void) {
   return { current, updateQuestions, retryLoad, save };
 }
 
-export function SurveyQuestionsSection({ surveyId, onExpired }: SurveyQuestionsSectionProps) {
+function ReadyQuestionsForm({
+  current,
+  locked,
+  updateQuestions,
+  retryLoad,
+  save,
+}: {
+  current: ReadyState;
+  locked: boolean;
+  updateQuestions: (next: ChoiceQuestion[]) => void;
+  retryLoad: () => void;
+  save: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  return (
+    <form onSubmit={save}>
+      <fieldset className={styles.fieldset} disabled={locked}>
+        <QuestionEditor
+          questions={current.questions}
+          onChange={updateQuestions}
+          disabled={locked}
+        />
+      </fieldset>
+      {current.saveError && (
+        <p role="alert" className={styles.error}>
+          {current.saveError}
+        </p>
+      )}
+      {current.savedNotice && (
+        <p role="status" className={styles.status}>
+          {current.savedNotice}
+        </p>
+      )}
+      <div className={styles.actions}>
+        <button type="submit" disabled={locked || current.conflict}>
+          {current.saving ? 'Сохраняем вопросы…' : 'Сохранить вопросы'}
+        </button>
+        {current.conflict && (
+          <button type="button" className={styles.retry} disabled={locked} onClick={retryLoad}>
+            Загрузить с сервера
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+export function SurveyQuestionsSection({
+  surveyId,
+  onExpired,
+  onStatusChange,
+  disabled = false,
+}: SurveyQuestionsSectionProps) {
   const headingId = useId();
-  const { current, updateQuestions, retryLoad, save } = useSurveyQuestions(surveyId, onExpired);
+  const { current, updateQuestions, retryLoad, save } = useSurveyQuestions(
+    surveyId,
+    onExpired,
+    onStatusChange,
+    disabled,
+  );
 
   return (
     <section className={styles.section} aria-labelledby={headingId}>
@@ -200,32 +304,19 @@ export function SurveyQuestionsSection({ surveyId, onExpired }: SurveyQuestionsS
           <p role="alert" className={styles.error}>
             {current.message}
           </p>
-          <button type="button" className={styles.retry} onClick={retryLoad}>
+          <button type="button" className={styles.retry} disabled={disabled} onClick={retryLoad}>
             Повторить загрузку
           </button>
         </>
       )}
       {current.status === 'ready' && (
-        <form onSubmit={save}>
-          <fieldset className={styles.fieldset} disabled={current.saving}>
-            <QuestionEditor questions={current.questions} onChange={updateQuestions} />
-          </fieldset>
-          {current.saveError && (
-            <p role="alert" className={styles.error}>
-              {current.saveError}
-            </p>
-          )}
-          {current.savedNotice && (
-            <p role="status" className={styles.status}>
-              {current.savedNotice}
-            </p>
-          )}
-          <div className={styles.actions}>
-            <button type="submit" disabled={current.saving}>
-              {current.saving ? 'Сохраняем вопросы…' : 'Сохранить вопросы'}
-            </button>
-          </div>
-        </form>
+        <ReadyQuestionsForm
+          current={current}
+          locked={disabled || current.saving}
+          updateQuestions={updateQuestions}
+          retryLoad={retryLoad}
+          save={save}
+        />
       )}
     </section>
   );

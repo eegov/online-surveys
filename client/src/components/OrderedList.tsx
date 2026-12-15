@@ -6,6 +6,7 @@ interface OrderedListProps<T> {
   items: readonly T[];
   create: () => T;
   onChange: (items: T[]) => void;
+  disabled?: boolean;
   children: (item: T, update: (item: T) => void, label: string) => ReactNode;
 }
 
@@ -33,12 +34,13 @@ function useSorting<T extends { id: string | number }>(
   items: readonly T[],
   onChange: (items: T[]) => void,
   kind: string,
+  disabled: boolean,
 ) {
   const source = useRef<T['id'] | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const [message, announce] = useState('');
   function move(from: number, to: number) {
-    if (from < 0 || from === to || to < 0 || to >= items.length) return;
+    if (disabled || from < 0 || from === to || to < 0 || to >= items.length) return;
     const next = [...items];
     const [item] = next.splice(from, 1);
     next.splice(to, 0, item);
@@ -53,8 +55,9 @@ function useSorting<T extends { id: string | number }>(
   }
   function handle(item: T) {
     return {
-      draggable: items.length > 1,
+      draggable: !disabled && items.length > 1,
       onDragStart(event: DragEvent) {
+        if (disabled) return;
         source.current = item.id;
         event.dataTransfer.effectAllowed = 'move';
         event.dataTransfer.setData('application/x-survey-item', kind);
@@ -65,12 +68,12 @@ function useSorting<T extends { id: string | number }>(
   function target(index: number) {
     return {
       onDragOver(event: DragEvent) {
-        if (source.current === null) return;
+        if (disabled || source.current === null) return;
         event.preventDefault();
         setOver(index);
       },
       onDrop(event: DragEvent) {
-        if (source.current === null) return;
+        if (disabled || source.current === null) return;
         event.preventDefault();
         move(
           items.findIndex((item) => item.id === source.current),
@@ -78,10 +81,60 @@ function useSorting<T extends { id: string | number }>(
         );
         end();
       },
-      'data-over': over === index,
+      'data-over': !disabled && over === index,
     };
   }
   return { handle, target, move, message };
+}
+
+interface ItemActionsProps {
+  name: string;
+  index: number;
+  count: number;
+  isQuestion: boolean;
+  disabled: boolean;
+  onMove: (from: number, to: number, button: HTMLButtonElement) => void;
+  onRemove: (index: number) => void;
+}
+
+function ItemActions({
+  name,
+  index,
+  count,
+  isQuestion,
+  disabled,
+  onMove,
+  onRemove,
+}: ItemActionsProps) {
+  return (
+    <div className={styles.actions}>
+      {[-1, 1].map((step) => {
+        const outOfRange = index + step < 0 || index + step >= count;
+        return (
+          <button
+            key={step}
+            type="button"
+            disabled={disabled}
+            aria-label={'Переместить ' + name + (step < 0 ? ' вверх' : ' вниз')}
+            aria-disabled={disabled || outOfRange}
+            onClick={(event) => {
+              if (!disabled && !outOfRange) onMove(index, index + step, event.currentTarget);
+            }}
+          >
+            {step < 0 ? '↑' : '↓'}
+          </button>
+        );
+      })}
+      <button
+        type="button"
+        aria-label={'Удалить ' + name}
+        disabled={disabled || (!isQuestion && count === 1)}
+        onClick={() => onRemove(index)}
+      >
+        Удалить
+      </button>
+    </div>
+  );
 }
 
 export function OrderedList<T extends { id: string | number }>({
@@ -90,15 +143,18 @@ export function OrderedList<T extends { id: string | number }>({
   onChange,
   children,
   create,
+  disabled = false,
 }: OrderedListProps<T>) {
   const isQuestion = kind === 'Вопрос';
-  const sort = useSorting(items, onChange, kind);
+  const sort = useSorting(items, onChange, kind, disabled);
   const { list, add, focusAfterChange } = useListFocus();
   function remove(index: number) {
+    if (disabled) return;
     focusAfterChange(Math.min(index, items.length - 2));
     onChange(items.filter((_, i) => i !== index));
   }
   function append() {
+    if (disabled) return;
     focusAfterChange(items.length);
     onChange([...items, create()]);
   }
@@ -108,41 +164,34 @@ export function OrderedList<T extends { id: string | number }>({
         {items.map((item, index) => {
           const label = kind + ' ' + (index + 1);
           const name = label.toLowerCase();
-          const fields = children(item, (value) => onChange(items.with(index, value)), label);
+          const fields = children(
+            item,
+            (value) => {
+              if (!disabled) onChange(items.with(index, value));
+            },
+            label,
+          );
           return (
             <div key={item.id} role="group" aria-label={label} {...sort.target(index)}>
               <span
                 {...sort.handle(item)}
-                title={items.length > 1 ? 'Перетащить ' + name : undefined}
+                title={!disabled && items.length > 1 ? 'Перетащить ' + name : undefined}
               >
                 {label}
               </span>
               {!isQuestion && fields}
-              <div className={styles.actions}>
-                {[-1, 1].map((step) => (
-                  <button
-                    key={step}
-                    type="button"
-                    aria-label={'Переместить ' + name + (step < 0 ? ' вверх' : ' вниз')}
-                    aria-disabled={!items[index + step]}
-                    onClick={(event) => {
-                      if (!items[index + step]) return;
-                      focusAfterChange(event.currentTarget);
-                      sort.move(index, index + step);
-                    }}
-                  >
-                    {step < 0 ? '↑' : '↓'}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  aria-label={'Удалить ' + name}
-                  disabled={!isQuestion && items.length === 1}
-                  onClick={() => remove(index)}
-                >
-                  Удалить
-                </button>
-              </div>
+              <ItemActions
+                name={name}
+                index={index}
+                count={items.length}
+                isQuestion={isQuestion}
+                disabled={disabled}
+                onMove={(from, to, button) => {
+                  focusAfterChange(button);
+                  sort.move(from, to);
+                }}
+                onRemove={remove}
+              />
               {isQuestion && fields}
             </div>
           );
@@ -151,7 +200,7 @@ export function OrderedList<T extends { id: string | number }>({
       <span className={styles.hidden} role="status" aria-atomic="true">
         {sort.message}
       </span>
-      <button type="button" ref={add} onClick={append}>
+      <button type="button" ref={add} disabled={disabled} onClick={append}>
         {isQuestion ? 'Добавить вопрос' : 'Добавить вариант'}
       </button>
     </>

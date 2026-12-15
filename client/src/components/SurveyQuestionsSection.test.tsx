@@ -84,6 +84,7 @@ describe('SurveyQuestionsSection: загрузка и CRUD', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(jsonResponse([initialQ10, initialQ11]))
       .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(jsonResponse([initialQ10, initialQ11]))
       .mockResolvedValueOnce(jsonResponse(crudSequence.patched))
       .mockResolvedValueOnce(jsonResponse(crudSequence.addedOpt, 201))
       .mockResolvedValueOnce(jsonResponse(crudSequence.renamedOpt))
@@ -120,6 +121,7 @@ describe('SurveyQuestionsSection: загрузка и CRUD', () => {
     expect(fetchMock.mock.calls.map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)).toEqual([
       `GET ${surveyUrl}`,
       `GET ${csrfUrl}`,
+      `GET ${surveyUrl}`,
       `PATCH ${surveyUrl}/10`,
       `POST ${surveyUrl}/10/options`,
       `PATCH ${surveyUrl}/10/options/100`,
@@ -129,14 +131,14 @@ describe('SurveyQuestionsSection: загрузка и CRUD', () => {
       `DELETE ${surveyUrl}/11`,
       `PUT ${surveyUrl}/order`,
     ]);
-    expect(fetchMock.mock.calls[7][1]?.headers).toEqual({
+    expect(fetchMock.mock.calls[8][1]?.headers).toEqual({
       'X-XSRF-TOKEN': 'csrf+42',
       'Content-Type': 'application/json',
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
     expect(await screen.findByText('Изменений нет.')).toBeVisible();
-    expect(fetchMock).toHaveBeenCalledTimes(10);
+    expect(fetchMock).toHaveBeenCalledTimes(11);
   });
 });
 
@@ -165,9 +167,12 @@ describe('SurveyQuestionsSection: частичный отказ', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(jsonResponse([]))
       .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse(first, 201))
       .mockResolvedValueOnce(new Response('internal-db-host', { status: 500 }))
+      .mockResolvedValueOnce(jsonResponse([first]))
       .mockImplementationOnce(async () => csrfResponse('csrf2'))
+      .mockResolvedValueOnce(jsonResponse([first]))
       .mockResolvedValueOnce(jsonResponse(second, 201));
 
     render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
@@ -204,6 +209,7 @@ describe('SurveyQuestionsSection: двойная отправка и отмен�
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(jsonResponse([]))
       .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(jsonResponse([]))
       .mockImplementationOnce((_url, init) => {
         capturedSignal = init?.signal ?? undefined;
         return pendingPost;
@@ -227,7 +233,7 @@ describe('SurveyQuestionsSection: двойная отправка и отмен�
     fireEvent.submit(form);
     fireEvent.submit(form);
     expect(screen.getByRole('button', { name: 'Сохраняем вопросы…' })).toBeDisabled();
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
 
     rerender(<SurveyQuestionsSection surveyId="77" onExpired={vi.fn()} />);
     expect(capturedSignal?.aborted).toBe(true);
@@ -265,6 +271,7 @@ describe('SurveyQuestionsSection: сессия, ошибки и валидаци
       .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(
         jsonResponse(
           {
@@ -304,5 +311,295 @@ describe('SurveyQuestionsSection: сессия, ошибки и валидаци
       questionGroup(1).getByRole('textbox', { name: 'Текст вопроса' }),
     ).toHaveAccessibleDescription('Введите текст вопроса.');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SurveyQuestionsSection: потеря подтверждения POST и DELETE (дефект 2)', () => {
+  it('при потере подтверждения POST блокирует повторный POST, сохраняет ввод и даёт загрузить сервер', async () => {
+    const serverCreated = {
+      id: 10,
+      type: 'SINGLE_CHOICE',
+      text: 'Созданный вопрос',
+      options: [
+        { id: 100, text: 'А' },
+        { id: 101, text: 'Б' },
+      ],
+    };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === csrfUrl) return csrfResponse();
+      if (method === 'GET' && url === surveyUrl) {
+        const postCount = fetchMock.mock.calls.filter(([, i]) => i?.method === 'POST').length;
+        return jsonResponse(postCount > 0 ? [serverCreated] : []);
+      }
+      if (method === 'POST' && url === surveyUrl) {
+        throw new TypeError('Network lost after server commit');
+      }
+      return jsonResponse(serverCreated, 201);
+    });
+
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByRole('button', { name: 'Сохранить вопросы' });
+    addAndFillQuestion(1, 'Созданный вопрос', 'А', 'Б');
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Чтобы не создать дубль');
+    expect(screen.getByDisplayValue('Созданный вопрос')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить с сервера' }));
+    expect(await screen.findByDisplayValue('Созданный вопрос')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeEnabled();
+  });
+
+  it('при потере подтверждения DELETE вопроса и варианта сверяет сервер через GET без 404', async () => {
+    const deleted = { q11: false, opt101: false };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === csrfUrl) return csrfResponse();
+      if (method === 'GET') {
+        const opts = deleted.opt101 ? [initialQ10.options[0]] : initialQ10.options;
+        const q10 = { ...initialQ10, options: opts };
+        return jsonResponse(deleted.q11 ? [q10] : [q10, initialQ11]);
+      }
+      if (url === `${surveyUrl}/10/options/101`) {
+        deleted.opt101 = true;
+        throw new TypeError('Network lost after option delete');
+      }
+      if (url === `${surveyUrl}/11`) {
+        deleted.q11 = true;
+        throw new TypeError('Network lost after question delete');
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByDisplayValue('Первый вопрос');
+    fireEvent.click(questionGroup(1).getByRole('button', { name: 'Удалить вариант 2' }));
+    fireEvent.click(questionGroup(2).getByRole('button', { name: 'Удалить вопрос 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+
+    expect(await screen.findByText('Вопросы сохранены.')).toBeVisible();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(2);
+  });
+});
+
+describe('SurveyQuestionsSection: потеря подтверждения POST посреди серии (дефект 2)', () => {
+  it('после подтверждённого Q1 и оборванного POST Q2 не дублирует Q2 и сверяет порядок через GET', async () => {
+    const serverList: unknown[] = [];
+    const q1 = {
+      id: 10,
+      type: 'SINGLE_CHOICE',
+      text: 'Первый в серии',
+      options: [
+        { id: 100, text: 'А' },
+        { id: 101, text: 'Б' },
+      ],
+    };
+    const q2 = {
+      id: 11,
+      type: 'SINGLE_CHOICE',
+      text: 'Второй в серии',
+      options: [
+        { id: 110, text: 'В' },
+        { id: 111, text: 'Г' },
+      ],
+    };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === csrfUrl) return csrfResponse();
+      if (method === 'GET' && url === surveyUrl) return jsonResponse([...serverList]);
+      if (method === 'POST' && url === surveyUrl) {
+        if (serverList.length === 0) {
+          serverList.push(q1);
+          return jsonResponse(q1, 201);
+        }
+        serverList.push(q2);
+        throw new TypeError('Connection reset after commit');
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByRole('button', { name: 'Сохранить вопросы' });
+    addAndFillQuestion(1, 'Первый в серии', 'А', 'Б');
+    addAndFillQuestion(2, 'Второй в серии', 'В', 'Г');
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Чтобы не создать дубль');
+    expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2);
+    expect(serverList).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить с сервера' }));
+    expect(await screen.findByDisplayValue('Первый в серии')).toBeVisible();
+    expect(screen.getByDisplayValue('Второй в серии')).toBeVisible();
+    expect(questionGroup(1).getByRole('textbox', { name: 'Текст вопроса' })).toHaveValue(
+      'Первый в серии',
+    );
+    expect(questionGroup(2).getByRole('textbox', { name: 'Текст вопроса' })).toHaveValue(
+      'Второй в серии',
+    );
+  });
+
+  it('при обрыве тела ответа POST 201 тоже сверяет сервер через GET и блокирует дубль', async () => {
+    let created = false;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === csrfUrl) return csrfResponse();
+      if (method === 'GET' && url === surveyUrl) return jsonResponse(created ? [initialQ10] : []);
+      if (method === 'POST' && url === surveyUrl) {
+        created = true;
+        return new Response('{"id":', {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByRole('button', { name: 'Сохранить вопросы' });
+    addAndFillQuestion(1, 'Первый вопрос', 'Да', 'Нет');
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Чтобы не создать дубль');
+    expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+});
+
+describe('SurveyQuestionsSection: конфликт двух вкладок (дефект 3)', () => {
+  it('дефект 3a: при добавлении варианта в первой вкладке вторая останавливается до PATCH/DELETE', async () => {
+    const tab1Updated = {
+      ...initialQ10,
+      options: [...initialQ10.options, { id: 102, text: 'Вариант из вкладки 1' }],
+    };
+    let getCount = 0;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === csrfUrl) return csrfResponse();
+      if (method === 'GET' && url === surveyUrl) {
+        getCount++;
+        return jsonResponse([getCount === 1 ? initialQ10 : tab1Updated]);
+      }
+      return jsonResponse({ ...tab1Updated, text: 'Правка во вкладке 2' });
+    });
+
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByDisplayValue('Первый вопрос');
+    fireEvent.change(questionGroup(1).getByRole('textbox', { name: 'Текст вопроса' }), {
+      target: { value: 'Правка во вкладке 2' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('изменены в другой вкладке');
+    expect(screen.getByDisplayValue('Правка во вкладке 2')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
+  });
+
+  it('дефект 3b: при гонке во время POST варианта не путает ID и не перезаписывает чужой вариант', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === csrfUrl) return csrfResponse();
+      if (method === 'GET' && url === surveyUrl) return jsonResponse([initialQ10]);
+      if (method === 'POST' && url === `${surveyUrl}/10/options`) {
+        return jsonResponse(
+          {
+            ...initialQ10,
+            options: [
+              ...initialQ10.options,
+              { id: 102, text: 'Вариант C из вкладки 1' },
+              { id: 103, text: 'Вариант D из вкладки 2' },
+            ],
+          },
+          201,
+        );
+      }
+      return jsonResponse(initialQ10);
+    });
+
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByDisplayValue('Первый вопрос');
+    fireEvent.click(questionGroup(1).getByRole('button', { name: 'Добавить вариант' }));
+    fireEvent.change(questionGroup(1).getByRole('textbox', { name: 'Вариант 3' }), {
+      target: { value: 'Вариант D из вкладки 2' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('изменены в другой вкладке');
+    expect(screen.getByDisplayValue('Вариант D из вкладки 2')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+  });
+});
+
+describe('SurveyQuestionsSection: блокировка перетаскивания и статус (дефект 5)', () => {
+  it('во время сохранения отключает перетаскивание, не меняет порядок и сообщает статус родителю', async () => {
+    let finishPatch!: (value: Response) => void;
+    const pendingPatch = new Promise<Response>((resolve) => {
+      finishPatch = resolve;
+    });
+    const onStatusChange = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === csrfUrl) return Promise.resolve(csrfResponse());
+      if (method === 'GET' && url === surveyUrl) {
+        return Promise.resolve(jsonResponse([initialQ10, initialQ11]));
+      }
+      return pendingPatch;
+    });
+
+    render(
+      <SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} onStatusChange={onStatusChange} />,
+    );
+    await screen.findByDisplayValue('Первый вопрос');
+    fireEvent.change(questionGroup(1).getByRole('textbox', { name: 'Текст вопроса' }), {
+      target: { value: 'Обновляется' },
+    });
+    expect(onStatusChange).toHaveBeenLastCalledWith({
+      dirty: true,
+      saving: false,
+      hasError: false,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+    await screen.findByRole('button', { name: 'Сохраняем вопросы…' });
+    expect(onStatusChange).toHaveBeenLastCalledWith({
+      dirty: true,
+      saving: true,
+      hasError: false,
+    });
+
+    const handle = screen.getByText('Вопрос 1');
+    expect(handle).toHaveAttribute('draggable', 'false');
+    const dataTransfer = { effectAllowed: '', setData: vi.fn() };
+    fireEvent.dragStart(handle, { dataTransfer });
+    fireEvent.dragOver(screen.getByRole('group', { name: 'Вопрос 2' }), { dataTransfer });
+    fireEvent.drop(screen.getByRole('group', { name: 'Вопрос 2' }), { dataTransfer });
+
+    expect(questionGroup(1).getByRole('textbox', { name: 'Текст вопроса' })).toHaveValue(
+      'Обновляется',
+    );
+    finishPatch(jsonResponse({ ...initialQ10, text: 'Обновляется' }));
+    expect(await screen.findByText('Вопросы сохранены.')).toBeVisible();
+    await waitFor(() =>
+      expect(onStatusChange).toHaveBeenLastCalledWith({
+        dirty: false,
+        saving: false,
+        hasError: false,
+      }),
+    );
   });
 });
