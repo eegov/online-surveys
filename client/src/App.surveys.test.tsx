@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
@@ -337,4 +337,99 @@ it('при несовпадении X-User-Id в контрольном /me ск
   );
   expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить результаты');
   expect(document.body).not.toHaveTextContent('Чужие данные');
+});
+
+function checkLinks(table: HTMLElement, rows: { id: string; title: string; status: string }[]) {
+  const links = within(table).getAllByRole('link');
+  expect(links).toHaveLength(rows.length + rows.filter((row) => row.status === 'DRAFT').length);
+  for (const row of rows) {
+    const result = within(table).getByRole('link', {
+      name: 'Результаты опроса «' + row.title + '»',
+    });
+    expect(result).toHaveAttribute('href', '/surveys/' + row.id + '/results');
+    const editor = within(table).queryByRole('link', { name: row.title });
+    if (row.status === 'DRAFT')
+      expect(editor).toHaveAttribute('href', '/surveys/' + row.id + '/edit');
+    else expect(editor).toBeNull();
+  }
+}
+
+it('открывает только черновик и обновляет список после изменения и удаления', async () => {
+  const draft = { id: '9223372036854775807', title: 'Отзыв', status: 'DRAFT', completedCount: 0 };
+  const userId = '9007199254740993';
+  const account = () =>
+    new Response('{"id":9007199254740993,"email":"one@example.org"}', {
+      headers: { 'X-User-Id': userId },
+    });
+  // Сервер передаёт Long числом даже за пределами безопасных целых JavaScript.
+  const numeric = (data: unknown) =>
+    new Response(JSON.stringify(data).replace(JSON.stringify(draft.id), draft.id));
+  const changed = { ...draft, title: 'Отзыв о курсе' };
+  const closed = { ...survey, id: '8', title: 'Итоги', status: 'CLOSED' };
+  const url = list + '/' + draft.id;
+  const csrf = '/api/auth/csrf';
+  document.cookie = 'XSRF-TOKEN=test; path=/';
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(account())
+    .mockResolvedValueOnce(numeric([survey, draft, closed]))
+    .mockResolvedValueOnce(numeric({ ...draft, description: null }))
+    .mockResolvedValueOnce(empty())
+    .mockResolvedValueOnce(account())
+    .mockResolvedValueOnce(numeric({ ...changed, description: null }))
+    .mockResolvedValueOnce(numeric([survey, changed, closed]))
+    .mockResolvedValueOnce(numeric({ ...changed, description: null }))
+    .mockResolvedValueOnce(empty())
+    .mockResolvedValueOnce(account())
+    .mockResolvedValueOnce(empty())
+    .mockResolvedValueOnce(numeric([survey, closed]));
+
+  openSurveys();
+  const table = await screen.findByRole('table', { name: 'Опросы автора' });
+  checkLinks(table, [survey, draft, closed]);
+  const link = within(table).getByRole('link', { name: draft.title });
+  expect(link).toHaveAccessibleName(draft.title);
+  expect(link).toHaveAttribute('href', '/surveys/' + draft.id + '/edit');
+  fireEvent.click(link);
+  fireEvent.change(await screen.findByDisplayValue(draft.title), {
+    target: { value: changed.title },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+
+  const updated = await screen.findByRole('link', { name: changed.title });
+  checkLinks(screen.getByRole('table', { name: 'Опросы автора' }), [survey, changed, closed]);
+  expect(screen.queryByText(draft.title)).not.toBeInTheDocument();
+  expect(request.mock.calls.find(([, init]) => init?.method === 'PATCH')?.[1]?.body).toBe(
+    JSON.stringify({ title: changed.title, description: null }),
+  );
+  fireEvent.click(updated);
+  fireEvent.click(await screen.findByRole('button', { name: 'Удалить опрос' }));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining(changed.title));
+
+  const remaining = await screen.findByRole('table', { name: 'Опросы автора' });
+  for (const [path, init] of request.mock.calls) {
+    if (path !== list && !init?.method) continue;
+    expect(init?.headers).toMatchObject({
+      'X-Expected-User-Id': userId,
+    });
+  }
+  checkLinks(remaining, [survey, closed]);
+  expect(within(remaining).queryByText(changed.title)).not.toBeInTheDocument();
+  expect(within(remaining).getByText(survey.title)).toBeVisible();
+  expect(within(remaining).getByText(closed.title)).toBeVisible();
+  expect(request.mock.calls.map(([path, options]) => [options?.method ?? 'GET', path])).toEqual([
+    ['GET', me],
+    ['GET', list],
+    ['GET', url],
+    ['GET', csrf],
+    ['GET', me],
+    ['PATCH', url],
+    ['GET', list],
+    ['GET', url],
+    ['GET', csrf],
+    ['GET', me],
+    ['DELETE', url],
+    ['GET', list],
+  ]);
 });

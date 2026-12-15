@@ -58,7 +58,13 @@ function FilteredSurveys({ surveys }: Props) {
           <tbody>
             {visible.map((survey) => (
               <tr key={survey.id}>
-                <th scope="row">{survey.title}</th>
+                <th scope="row">
+                  {survey.status === 'DRAFT' ? (
+                    <Link to={'/surveys/' + survey.id + '/edit'}>{survey.title}</Link>
+                  ) : (
+                    survey.title
+                  )}
+                </th>
                 <td>{statusNames[survey.status]}</td>
                 <td>
                   <span aria-hidden="true">Завершённые прохождения</span>
