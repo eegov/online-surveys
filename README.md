@@ -74,6 +74,7 @@ java -jar target/survey-server.jar --spring.profiles.active=prod
   export MSYS_NO_PATHCONV=1  # Git Bash в Windows не переписывает пути внутри контейнера
   run="surveys-smoke-$(date +%s)-$BASHPID-$RANDOM"
   timeout="${SMOKE_TIMEOUT:-120}"
+  echo "smoke: $run, коммит $(git describe --always --dirty --abbrev=40 2>/dev/null || echo неизвестен)"
   containers=() images=() net=""
   cleanup() {
     local status=$?
@@ -130,8 +131,21 @@ java -jar target/survey-server.jar --spring.profiles.active=prod
   check "$base/" text/html '<div id="root">'
   check "$base/surveys" text/html '<div id="root">'
   check "$base/api/health" application/json '"status":"UP"'
+  node scripts/smoke-auth.mjs "$base" "$run"
 )
 ```
+
+Последний шаг блока, `scripts/smoke-auth.mjs`, наполняет базу этого запуска начальными тестовыми данными
+и проверяет вход через настоящее API за прокси клиента. Он регистрирует двух авторов с адресами
+`author-a-<метка>@example.test` и `author-b-<метка>@example.test` и случайными паролями, у каждого свой набор
+cookie. Перед изменяющими запросами скрипт берёт CSRF-токен из cookie `XSRF-TOKEN` и передаёт его в заголовке
+`X-XSRF-TOKEN`, а запрос без заголовка должен получить 403. Для каждого автора проверяются `/me` без входа (401),
+регистрация (201), вход (200), `/me` (200, свой id), выход (204), `/me` после выхода (401) и повторный вход.
+Пароли и cookie не выводятся и не пишутся в файлы. Авторы попадают только в базу этого запуска в tmpfs
+и исчезают вместе с её контейнером. Скрипт принимает только адрес на `127.0.0.1` или `localhost` и метку
+вида `surveys-smoke-...`, чтобы случайный запуск не создал авторов в базе развёрнутой системы.
+Блок печатает коммит, из которого собраны образы (с суффиксом `-dirty`, если есть незакоммиченные правки),
+и в конце общий результат вместе с очисткой: `smoke: OK` или `smoke: FAILED`.
 
 ## Проверки
 
