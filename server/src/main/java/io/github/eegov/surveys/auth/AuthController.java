@@ -86,7 +86,9 @@ public class AuthController {
     }
 
     @GetMapping("/me")
-    public UserResponse me(@AuthenticationPrincipal AuthUser user) {
+    public UserResponse me(@AuthenticationPrincipal AuthUser user, HttpServletResponse response) {
+        // Сохраняем числовой id в JSON для существующих клиентов. В заголовке Long не теряет точность.
+        response.setHeader("X-User-Id", user.getId().toString());
         return UserResponse.of(user);
     }
 }
