@@ -23,21 +23,30 @@ function useTabReturn(
   useEffect(() => {
     if (!active) return;
     let subscribed = true;
+    let generation = 0;
+    const invalidate = () => {
+      generation++;
+      onHidden();
+    };
     const onReturn = () => {
-      if (document.visibilityState === 'hidden') onHidden();
+      const current = generation;
+      if (document.visibilityState === 'hidden') invalidate();
       // После всех обработчиков этого события: если страница (список #24) уже начала
       // полную проверку, фоновая её не дублирует независимо от порядка подписок.
       else if (publicForm) onVisible();
       else
         queueMicrotask(() => {
-          if (subscribed && document.visibilityState !== 'hidden') onVisible();
+          if (subscribed && current === generation && document.visibilityState !== 'hidden')
+            onVisible();
         });
     };
     if (document.visibilityState === 'hidden') onHidden();
+    window.addEventListener('blur', invalidate);
     window.addEventListener('focus', onReturn);
     document.addEventListener('visibilitychange', onReturn);
     return () => {
       subscribed = false;
+      window.removeEventListener('blur', invalidate);
       window.removeEventListener('focus', onReturn);
       document.removeEventListener('visibilitychange', onReturn);
     };
@@ -85,7 +94,7 @@ export function useSession(publicForm: boolean) {
     setSession({ kind: 'guest' });
   }, []);
 
-  const markAccount = useCallback((account: AccountCheck | undefined) => {
+  const markAccount = useCallback((account: AccountCheck) => {
     setSession((prev) =>
       (prev.kind === 'authenticated' || prev.kind === 'guest') && prev.account !== account
         ? { ...prev, account }
@@ -126,18 +135,13 @@ export function useSession(publicForm: boolean) {
     markAccount('pending');
   }, [markAccount]);
 
-  useEffect(
-    () => () => {
-      recheckRef.current?.abort();
-      recheckRef.current = null;
-      markAccount(undefined);
-    },
-    [publicForm, markAccount],
-  );
+  // Смена маршрута не подтверждает личность. Сохраняем проверку и её результат до ответа /me.
+  useEffect(() => () => recheckRef.current?.abort(), []);
 
   useTabReturn(
     publicForm,
-    session.kind === 'authenticated' || (publicForm && session.kind === 'guest'),
+    session.kind === 'authenticated' ||
+      (session.kind === 'guest' && (publicForm || !!session.account)),
     recheckSession,
     hideAccount,
   );
@@ -158,10 +162,13 @@ function useFullCheck(
 
     // В состоянии checking список уже размонтирован. При повторном уходе
     // отменяем его /me и остаёмся в checking до свежего ответа после возврата.
+    function cancel() {
+      active?.abort();
+      active = undefined;
+    }
     function checkVisible() {
       if (document.visibilityState === 'hidden') {
-        active?.abort();
-        active = undefined;
+        cancel();
         return;
       }
       if (active) return;
@@ -182,10 +189,14 @@ function useFullCheck(
         });
     }
 
+    window.addEventListener('blur', cancel);
+    window.addEventListener('focus', checkVisible);
     document.addEventListener('visibilitychange', checkVisible);
     checkVisible();
     return () => {
       active?.abort();
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('focus', checkVisible);
       document.removeEventListener('visibilitychange', checkVisible);
     };
   }, [session, setSession, fullCheckRef]);

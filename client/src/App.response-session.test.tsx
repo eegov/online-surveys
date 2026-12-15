@@ -115,3 +115,55 @@ it('игнорирует поздний ответ гостя после пов�
   expect(await screen.findByRole('textbox')).toHaveValue('');
   expect(input).not.toBeInTheDocument();
 });
+it.each([guest, () => account(1)])(
+  'повторный focus после blur не принимает запоздалый /me %s',
+  async (initial) => {
+    const { me } = setup(initial());
+    const input = await screen.findByRole('textbox');
+    fireEvent.change(input, { target: { value: 'Личный ответ' } });
+    let old!: (value: Response) => void;
+    let fresh!: (value: Response) => void;
+    me.mockReturnValueOnce(
+      new Promise((resolve) => {
+        old = resolve;
+      }),
+    ).mockReturnValueOnce(
+      new Promise((resolve) => {
+        fresh = resolve;
+      }),
+    );
+    fireEvent.focus(window);
+    fireEvent.blur(window);
+    fireEvent.focus(window);
+    await act(async () => old(initial()));
+    expect(input).not.toBeVisible();
+    expect(me).toHaveBeenCalledTimes(3);
+    await act(async () => fresh(account(2)));
+    expect(await screen.findByRole('textbox')).toHaveValue('');
+    expect(input).not.toBeInTheDocument();
+  },
+);
+
+it.each(['pending', 'failed'])(
+  'на главной до проверки не раскрывает прежнего автора при %s',
+  async (state) => {
+    const { me } = setup(account(1));
+    await screen.findByRole('textbox');
+    let finish!: (value: Response) => void;
+    if (state === 'failed') me.mockRejectedValueOnce(new TypeError('network'));
+    me.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    fireEvent.focus(window);
+    if (state === 'failed') await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('link', { name: 'Главная' }));
+    expect(screen.queryByText('demo1@example.invalid')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Мои опросы' })).toBeNull();
+    if (state === 'failed')
+      fireEvent.click(await screen.findByRole('button', { name: 'Повторить проверку' }));
+    await act(async () => finish(account(2)));
+    expect(await screen.findByText('demo2@example.invalid')).toBeVisible();
+  },
+);
