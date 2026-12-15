@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { apiErrorMessage } from '../api/errors';
 import { fetchHealth, type HealthStatus } from '../api/health';
 
 type State =
@@ -14,7 +15,9 @@ export function ServerStatus() {
     let cancelled = false;
     fetchHealth()
       .then((health) => !cancelled && setState({ kind: 'loaded', health }))
-      .catch((e: Error) => !cancelled && setState({ kind: 'error', message: e.message }));
+      .catch((error: unknown) => {
+        if (!cancelled) setState({ kind: 'error', message: apiErrorMessage(error) });
+      });
     return () => {
       cancelled = true;
     };
@@ -24,7 +27,11 @@ export function ServerStatus() {
     return <p className="status">Проверяем сервер…</p>;
   }
   if (state.kind === 'error') {
-    return <p className="status status-down">Сервер недоступен: {state.message}</p>;
+    return (
+      <p className="status status-down" role="alert">
+        {state.message}
+      </p>
+    );
   }
   const { health } = state;
   return health.status === 'UP' ? (

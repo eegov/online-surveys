@@ -1,44 +1,27 @@
 package io.github.eegov.surveys.auth;
 
 import io.github.eegov.surveys.common.ErrorResponse;
-import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.validation.ObjectError;
-import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 /**
- * Ошибки операций аутентификации в формате {@link ErrorResponse}. Действует только для {@link AuthController}:
- * единая обработка ошибок всего API относится к отдельной задаче.
+ * Ошибки, которые есть только у операций аутентификации, в формате {@link ErrorResponse}. Действует только для
+ * {@link AuthController} и проверяется раньше общего {@code ApiExceptionHandler}: иначе его обработчик любого
+ * исключения перехватил бы и эти. Ошибки валидации и непредвиденные сбои обрабатывает общий обработчик.
  */
 @RestControllerAdvice(assignableTypes = AuthController.class)
+@Order(Ordered.HIGHEST_PRECEDENCE)
 public class AuthExceptionHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(AuthExceptionHandler.class);
-
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ErrorResponse invalidFields(MethodArgumentNotValidException e) {
-        String message = e.getBindingResult().getAllErrors().stream()
-                .map(ObjectError::getDefaultMessage)
-                .distinct()
-                .sorted()
-                .collect(Collectors.joining("; "));
-        return new ErrorResponse("VALIDATION_ERROR", message);
-    }
-
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ErrorResponse unreadableBody() {
-        return new ErrorResponse("VALIDATION_ERROR", "Некорректный формат запроса");
-    }
 
     @ExceptionHandler(BadCredentialsException.class)
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
@@ -56,7 +39,7 @@ public class AuthExceptionHandler {
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public ErrorResponse authenticationServiceFailure(AuthenticationServiceException e) {
         LOG.error("Login failed because of an internal error", e);
-        return new ErrorResponse("INTERNAL_ERROR", "Внутренняя ошибка сервера. Повторите попытку позже");
+        return ErrorResponse.INTERNAL_ERROR;
     }
 
     @ExceptionHandler(EmailTakenException.class)

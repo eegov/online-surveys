@@ -31,7 +31,7 @@ public class SecurityErrorWriter implements AuthenticationEntryPoint, AccessDeni
     @Override
     public void commence(HttpServletRequest request, HttpServletResponse response,
             AuthenticationException authException) throws IOException {
-        write(response, HttpStatus.UNAUTHORIZED, new ErrorResponse("UNAUTHORIZED", "Требуется вход в систему"));
+        write(response, HttpStatus.UNAUTHORIZED, ErrorResponse.forStatus(HttpStatus.UNAUTHORIZED));
     }
 
     @Override
@@ -39,7 +39,7 @@ public class SecurityErrorWriter implements AuthenticationEntryPoint, AccessDeni
             AccessDeniedException accessDeniedException) throws IOException {
         ErrorResponse error = accessDeniedException instanceof CsrfException
                 ? new ErrorResponse("CSRF_INVALID", "Сессия устарела. Обновите страницу и повторите действие")
-                : new ErrorResponse("FORBIDDEN", "Недостаточно прав для этого действия");
+                : ErrorResponse.forStatus(HttpStatus.FORBIDDEN);
         write(response, HttpStatus.FORBIDDEN, error);
     }
 

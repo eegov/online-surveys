@@ -10,15 +10,6 @@ export function HomePage() {
   );
 }
 
-export function SurveysPage() {
-  return (
-    <section>
-      <h1>Мои опросы</h1>
-      <p>Список опросов появится на этапе «Конструктор опросов».</p>
-    </section>
-  );
-}
-
 export function NotFoundPage() {
   return (
     <section>
