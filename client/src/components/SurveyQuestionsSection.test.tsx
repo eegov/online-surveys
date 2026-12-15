@@ -626,7 +626,7 @@ const seriesQ2 = {
   ],
 };
 
-function mockLatePostCommit() {
+function mockLatePostCommit(http500: boolean) {
   let postCount = 0;
   let getAfterPost = 0;
   const serverDb: unknown[] = [];
@@ -639,6 +639,7 @@ function mockLatePostCommit() {
       serverDb.push(seriesQ1);
       return jsonResponse(seriesQ1, 201);
     }
+    if (http500) return new Response(null, { status: 500 });
     throw new TypeError('Connection dropped before late commit');
   }
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -652,25 +653,91 @@ function mockLatePostCommit() {
 }
 
 describe('регрессии reviewer-d15-006: поздняя фиксация POST (сценарий 1)', () => {
-  it('при неопределённом POST вопроса с двумя одинаковыми GET блокирует повтор и сохраняет Q1 и ввод Q3', async () => {
-    const fetchMock = mockLatePostCommit();
-    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
-    await screen.findByRole('button', { name: 'Сохранить вопросы' });
-    addAndFillQuestion(1, 'Первый Q1', 'А', 'Б');
-    addAndFillQuestion(2, 'Второй Q2', 'В', 'Г');
-    addAndFillQuestion(3, 'Третий Q3', 'Д', 'Е');
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+  it.each([
+    ['HTTP 500', true],
+    ['обрыв связи', false],
+  ] as const)(
+    'POST Q2 (%s): блокирует повтор до поздней фиксации на третьем GET и сохраняет Q3',
+    async (_, http500) => {
+      const fetchMock = mockLatePostCommit(http500);
+      render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+      await screen.findByRole('button', { name: 'Сохранить вопросы' });
+      addAndFillQuestion(1, 'Первый Q1', 'А', 'Б');
+      addAndFillQuestion(2, 'Второй Q2', 'В', 'Г');
+      addAndFillQuestion(3, 'Третий Q3', 'Д', 'Е');
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
 
-    expect(await screen.findByRole('alert')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
-    expect(screen.getByDisplayValue('Первый Q1')).toBeVisible();
-    expect(screen.getByDisplayValue('Второй Q2')).toBeVisible();
-    expect(screen.getByDisplayValue('Третий Q3')).toBeVisible();
-    const q2Posts = fetchMock.mock.calls.filter(
-      ([u, init]) =>
-        u === surveyUrl && init?.method === 'POST' && String(init.body).includes('Второй Q2'),
-    );
-    expect(q2Posts).toHaveLength(1);
+      expect(await screen.findByRole('alert')).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+      expect(screen.getByDisplayValue('Первый Q1')).toBeVisible();
+      expect(screen.getByDisplayValue('Второй Q2')).toBeVisible();
+      expect(screen.getByDisplayValue('Третий Q3')).toBeVisible();
+      expect(screen.getByRole('alert')).toHaveTextContent('Запись ещё может зафиксироваться');
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Загрузить с сервера' }));
+      const preview = await screen.findByRole('region', { name: 'Актуальная версия на сервере' });
+      expect(within(preview).getByText(seriesQ1.text)).toBeVisible();
+      expect(within(preview).queryByText(seriesQ2.text)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Оставить мой ввод' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Загрузить с сервера' }));
+      expect(await screen.findByText(seriesQ2.text)).toBeVisible();
+      expect(screen.getByDisplayValue('Третий Q3')).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Принять версию с сервера' }));
+      expect(screen.queryByDisplayValue('Третий Q3')).not.toBeInTheDocument();
+      expect(screen.getByDisplayValue(seriesQ2.text)).toBeVisible();
+      expect(fetchMock.mock.calls.slice(3).map(([, init]) => init?.method ?? 'GET')).toEqual([
+        'POST',
+        'POST',
+        'GET',
+        'GET',
+        'GET',
+      ]);
+      const q2Posts = fetchMock.mock.calls.filter(
+        ([u, init]) =>
+          u === surveyUrl && init?.method === 'POST' && String(init.body).includes('Второй Q2'),
+      );
+      expect(q2Posts).toHaveLength(1);
+    },
+  );
+});
+
+describe('неопределённый POST варианта', () => {
+  it('после POST варианта с HTTP 500 и изменения списка не повторяет запись до явной замены', async () => {
+    const changed = {
+      ...initialQ10,
+      options: [...initialQ10.options, { id: 103, text: 'Серверный' }],
+    };
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse([initialQ10]))
+      .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(jsonResponse([initialQ10]))
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockResolvedValueOnce(jsonResponse([changed]))
+      .mockResolvedValueOnce(jsonResponse([changed]));
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByDisplayValue(initialQ10.text);
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить вариант' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Вариант 3' }), {
+      target: { value: 'Локальный' },
+    });
+    const save = screen.getByRole('button', { name: 'Сохранить вопросы' });
+    fireEvent.click(save);
+    expect(await screen.findByRole('alert')).toHaveTextContent('список на сервере изменился');
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить с сервера' }));
+    const accept = await screen.findByRole('button', { name: 'Принять версию с сервера' });
+    expect(screen.getByDisplayValue('Локальный')).toBeVisible();
+    fireEvent.click(accept);
+    expect(await screen.findByDisplayValue('Серверный')).toBeVisible();
+    expect(screen.queryByDisplayValue('Локальный')).not.toBeInTheDocument();
+    expect(request.mock.calls.slice(3).map(([url, init]) => [init?.method ?? 'GET', url])).toEqual([
+      ['POST', surveyUrl + '/10/options'],
+      ['GET', surveyUrl],
+      ['GET', surveyUrl],
+    ]);
   });
 
   it('при неопределённом POST варианта с неизменным GET тоже блокирует слепой повтор', async () => {
