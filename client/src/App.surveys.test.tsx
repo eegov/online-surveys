@@ -293,11 +293,13 @@ it('открывает только черновик и обновляет сп�
     .mockResolvedValueOnce(account())
     .mockResolvedValueOnce(numeric([survey, draft, closed]))
     .mockResolvedValueOnce(numeric({ ...draft, description: null }))
+    .mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(account())
     .mockResolvedValueOnce(numeric({ ...changed, description: null }))
     .mockResolvedValueOnce(numeric([survey, changed, closed]))
     .mockResolvedValueOnce(numeric({ ...changed, description: null }))
+    .mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(account())
     .mockResolvedValueOnce(empty())
@@ -338,11 +340,13 @@ it('открывает только черновик и обновляет сп�
     ['GET', me],
     ['GET', list],
     ['GET', url],
+    ['GET', url + '/questions'],
     ['GET', csrf],
     ['GET', me],
     ['PATCH', url],
     ['GET', list],
     ['GET', url],
+    ['GET', url + '/questions'],
     ['GET', csrf],
     ['GET', me],
     ['DELETE', url],
