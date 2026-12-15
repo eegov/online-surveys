@@ -17,6 +17,7 @@ import {
 } from 'react-router';
 import { SurveyEditorPage } from './pages/SurveyEditorPage';
 import { Layout } from './components/Layout';
+import { ResultsPage } from './pages/ResultsPage';
 import { AuthPage } from './pages/AuthPage';
 import { HomePage, NotFoundPage } from './pages/pages';
 import { SurveysPage } from './pages/SurveysPage';
@@ -164,6 +165,20 @@ export default function App() {
             />
             <Route path="surveys/new" element={editor} />
             <Route path="surveys/:id/edit" element={editor} />
+            <Route
+              path="surveys/:id/results"
+              element={
+                signedIn ? (
+                  <ResultsPage
+                    userId={session.user.id}
+                    onExpired={onLogout}
+                    checkSession={checkSession}
+                  />
+                ) : (
+                  <Navigate to="/login" replace />
+                )
+              }
+            />
           </Route>
           <Route path="*" element={<NotFoundPage />} />
         </Route>
