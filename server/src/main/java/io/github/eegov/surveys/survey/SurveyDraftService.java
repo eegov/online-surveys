@@ -3,6 +3,8 @@ package io.github.eegov.surveys.survey;
 import io.github.eegov.surveys.user.User;
 import io.github.eegov.surveys.user.UserRepository;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,11 +46,11 @@ public class SurveyDraftService {
 
     @Transactional(readOnly = true)
     public SurveyDraft get(Long authorId, Long surveyId) {
-        return SurveyDraft.of(ownDraft(authorId, surveyId));
+        return SurveyDraft.of(ownDraft(authorId, surveyId, LockModeType.NONE));
     }
 
     public SurveyDraft update(Long authorId, Long surveyId, String title, String description) {
-        Survey survey = ownDraft(authorId, surveyId);
+        Survey survey = ownDraft(authorId, surveyId, LockModeType.PESSIMISTIC_WRITE);
         survey.setTitle(validTitle(title));
         survey.setDescription(normalizedDescription(description));
         return SurveyDraft.of(surveys.saveAndFlush(survey));
@@ -56,13 +58,25 @@ public class SurveyDraftService {
 
     /** Удаляет черновик; его вопросы и варианты ответов удаляет каскад базы данных. */
     public void delete(Long authorId, Long surveyId) {
-        surveys.delete(ownDraft(authorId, surveyId));
+        surveys.delete(ownDraft(authorId, surveyId, LockModeType.PESSIMISTIC_WRITE));
         surveys.flush();
     }
 
-    private Survey ownDraft(Long authorId, Long surveyId) {
-        Survey survey = surveys.findByIdAndAuthorId(surveyId, authorId)
-                .orElseThrow(() -> new SurveyNotFoundException(surveyId));
+    /**
+     * Загружает черновик владельца; для изменяющих операций берёт {@link LockModeType#PESSIMISTIC_WRITE}
+     * и проверяет владельца и статус по актуальной зафиксированной строке до изменения или удаления.
+     */
+    private Survey ownDraft(Long authorId, Long surveyId, LockModeType lock) {
+        List<Survey> found = entityManager.createQuery(
+                        "select s from Survey s where s.id = :id and s.author.id = :authorId", Survey.class)
+                .setParameter("id", surveyId)
+                .setParameter("authorId", authorId)
+                .setLockMode(lock)
+                .getResultList();
+        if (found.isEmpty()) {
+            throw new SurveyNotFoundException(surveyId);
+        }
+        Survey survey = found.getFirst();
         if (survey.getStatus() != SurveyStatus.DRAFT) {
             throw new SurveyNotDraftException(surveyId, survey.getStatus());
         }
