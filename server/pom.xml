@@ -105,7 +105,7 @@
                 </executions>
             </plugin>
 
-            <!-- Code style: errors fail the build, warnings are only counted -->
+            <!-- Checkstyle fails on warnings and errors, preserving both levels in the report. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-checkstyle-plugin</artifactId>
@@ -122,7 +122,7 @@
                     <consoleOutput>true</consoleOutput>
                     <includeTestSourceDirectory>true</includeTestSourceDirectory>
                     <failOnViolation>true</failOnViolation>
-                    <violationSeverity>error</violationSeverity>
+                    <violationSeverity>warning</violationSeverity>
                     <logViolationsToConsole>true</logViolationsToConsole>
                 </configuration>
             </plugin>
