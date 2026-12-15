@@ -1,3 +1,4 @@
+import { exactId } from './longId';
 import { describe, expect, it, vi } from 'vitest';
 import { fetchSurveys } from './surveys';
 
@@ -32,7 +33,7 @@ describe('GET /api/surveys', () => {
       {},
       [survey, null],
       [{ ...survey, id: '' }],
-      [{ ...survey, id: Number.MAX_SAFE_INTEGER + 1 }],
+      [{ ...survey, id: '9223372036854775808' }],
       [
         { ...survey, id: 1 },
         { ...survey, id: '1' },
@@ -47,4 +48,24 @@ describe('GET /api/surveys', () => {
   )('отклоняет ответ $body', async ({ body }) => {
     await expect(load(Response.json(body))).rejects.toThrow();
   });
+});
+
+it('читает соседние числовые Long из JSON без округления и потери строк', async () => {
+  const ids = ['9007199254740992', '9007199254740993', '9223372036854775807'];
+  const rows = ids.map((id) => ({ ...survey, id }));
+  const body = ids.map(
+    (id) => `{"id":${id},"title":"Выбор темы","status":"DRAFT","completedCount":0}`,
+  );
+  await expect(load(new Response('[' + body.join(',') + ']'))).resolves.toEqual(rows);
+});
+
+it('отклоняет числовой id вне Long и дробную запись', async () => {
+  for (const id of ['9223372036854775808', '12.0000000000000001']) {
+    const body = `[{"id":${id},"title":"Тема","status":"DRAFT","completedCount":0}]`;
+    await expect(load(new Response(body))).rejects.toThrow('Некорректный список');
+  }
+});
+
+it('отклоняет небезопасное число без исходной записи JSON', () => {
+  expect(exactId('id', Number.MAX_SAFE_INTEGER + 1)).toBeUndefined();
 });

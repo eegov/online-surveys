@@ -223,3 +223,51 @@ it('при смене автора отменяет GET и игнорирует 
     list,
   ]);
 });
+
+it('при смене вкладки различает соседние Long в /me и заголовке списка', async () => {
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(
+      new Response('{"id":9007199254740993,"email":"one@example.org"}', {
+        headers: { 'X-User-Id': '9007199254740993' },
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ code: 'SESSION_CHANGED', message: 'Аккаунт изменился' }, { status: 409 }),
+    )
+    .mockResolvedValueOnce(
+      new Response('{"id":9007199254740992,"email":"two@example.org"}', {
+        headers: { 'X-User-Id': '9007199254740992' },
+      }),
+    )
+    .mockResolvedValueOnce(Response.json([survey]));
+  openSurveys();
+  expect(await screen.findByText(survey.title)).toBeVisible();
+  expect(screen.getByText(other.email)).toBeVisible();
+  expect(screen.queryByText(author.email)).not.toBeInTheDocument();
+  expect(
+    request.mock.calls
+      .filter(([url]) => url === list)
+      .map(([, init]) => new Headers(init?.headers).get('X-Expected-User-Id')),
+  ).toEqual(['9007199254740993', '9007199254740992']);
+});
+
+it('не отправляет округлённый id без точного подтверждения сервера', async () => {
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(new Response('{"id":9007199254740993,"email":"one@example.org"}'));
+  openSurveys();
+  expect(await screen.findByText('Не удалось загрузить опросы.')).toBeVisible();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('отклоняет соседний Long в заголовке, даже когда Number совпал бы', async () => {
+  const request = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    new Response('{"id":9007199254740993,"email":"one@example.org"}', {
+      headers: { 'X-User-Id': '9007199254740992' },
+    }),
+  );
+  openSurveys();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось проверить сессию');
+  expect(request).toHaveBeenCalledTimes(1);
+});

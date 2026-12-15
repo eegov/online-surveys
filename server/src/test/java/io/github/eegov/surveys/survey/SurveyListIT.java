@@ -2,6 +2,7 @@ package io.github.eegov.surveys.survey;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.eegov.surveys.common.ErrorResponse;
 import java.io.IOException;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
@@ -153,7 +154,10 @@ class SurveyListIT {
 
         HttpResponse<String> changed = second.client.send(request, HttpResponse.BodyHandlers.ofString());
         assertThat(changed.statusCode()).isEqualTo(HttpStatus.CONFLICT.value());
-        assertThat(changed.body()).isEmpty();
+        assertThat(changed.headers().firstValue("Content-Type").orElseThrow()).startsWith("application/json");
+        assertThat(jsonMapper.readValue(changed.body(), ErrorResponse.class))
+                .isEqualTo(new ErrorResponse("SESSION_CHANGED", "Аккаунт изменился"));
+        assertThat(changed.body()).doesNotContain("Первый", "Второй");
     }
 
     @Test
@@ -168,6 +172,25 @@ class SurveyListIT {
         assertThat(response.body()).contains("\"id\":9007199254740993");
     }
 
+    @Test
+    void adjacentLongAuthorsKeepExactIdsAcrossSessionChange() throws Exception {
+        String first = "large-first@example.com";
+        String second = "large-second@example.com";
+        Browser a = loggedInWithId(first, "9007199254740993");
+        Browser b = loggedInWithId(second, "9007199254740992");
+        survey(userId(second), "Чужой", "DRAFT", MONDAY);
+
+        HttpResponse<String> me = a.get("/api/auth/me");
+        assertThat(me.body()).contains("\"id\":9007199254740993");
+        assertThat(me.headers().firstValue("X-User-Id")).contains("9007199254740993");
+        assertThat(b.get("/api/auth/me").headers().firstValue("X-User-Id")).contains("9007199254740992");
+        HttpRequest request = HttpRequest.newBuilder(uri("/api/surveys"))
+                .header("X-Expected-User-Id", me.headers().firstValue("X-User-Id").orElseThrow()).GET().build();
+        assertThat(a.client.send(request, HttpResponse.BodyHandlers.ofString()).body()).isEqualTo("[]");
+        HttpResponse<String> changed = b.client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(changed.statusCode()).isEqualTo(HttpStatus.CONFLICT.value());
+        assertThat(changed.body()).doesNotContain("Чужой");
+    }
 
     private List<Row> list(Browser browser) throws Exception {
         HttpResponse<String> response = browser.get("/api/surveys");
@@ -195,10 +218,17 @@ class SurveyListIT {
     }
 
     private Browser loggedIn(String email) throws Exception {
+        return loggedInWithId(email, null);
+    }
+
+    private Browser loggedInWithId(String email, String id) throws Exception {
         Browser browser = new Browser();
         browser.fetchCsrfToken();
         String credentials = jsonMapper.writeValueAsString(Map.of("email", email, "password", PASSWORD));
         assertThat(browser.post("/api/auth/register", credentials).statusCode()).isEqualTo(HttpStatus.CREATED.value());
+        if (id != null) {
+            jdbcTemplate.update("update users set id = ? where email = ?", Long.valueOf(id), email);
+        }
         assertThat(browser.post("/api/auth/login", credentials).statusCode()).isEqualTo(HttpStatus.OK.value());
         return browser;
     }

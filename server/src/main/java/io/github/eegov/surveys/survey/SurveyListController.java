@@ -1,7 +1,7 @@
 package io.github.eegov.surveys.survey;
 
 import io.github.eegov.surveys.auth.AuthUser;
-import java.util.List;
+import io.github.eegov.surveys.common.ErrorResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -23,11 +23,12 @@ public class SurveyListController {
     }
 
     @GetMapping("/api/surveys")
-    public ResponseEntity<List<SurveySummary>> list(
+    public ResponseEntity<Object> list(
             @AuthenticationPrincipal AuthUser user,
             @RequestHeader(value = "X-Expected-User-Id", required = false) String expectedId) {
         if (expectedId != null && !user.getId().toString().equals(expectedId)) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(new ErrorResponse("SESSION_CHANGED", "Аккаунт изменился"));
         }
         return ResponseEntity.ok(summaries.findByAuthor(user.getId()));
     }
