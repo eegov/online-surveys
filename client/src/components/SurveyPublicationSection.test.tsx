@@ -736,3 +736,27 @@ describe('регрессии samir-d15-011: повторный уход со в�
     expect(screen.queryByDisplayValue(link)).not.toBeInTheDocument();
   });
 });
+
+describe('стык с #24: одна проверка сессии на возврат', () => {
+  it('в списке опросов focus вызывает один /me и оставляет автора подтверждённым', async () => {
+    const fetchMock = routeFetch({
+      'GET /api/auth/me': () => jsonResponse(authorA),
+      'GET /api/surveys': () => jsonResponse([]),
+      [`GET ${baseUrl}/publication`]: () => jsonResponse(published),
+    });
+    const meCalls = () => fetchMock.mock.calls.filter(([url]) => url === '/api/auth/me').length;
+    render(
+      <MemoryRouter initialEntries={['/surveys']}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(authorA.email)).toBeVisible();
+    const before = meCalls();
+
+    fireEvent.focus(window);
+    expect(await screen.findByText(authorA.email)).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(meCalls()).toBe(before + 1);
+    expect(screen.getByRole('link', { name: 'Мои опросы' })).toBeVisible();
+  });
+});

@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { currentUser, type User } from './api/auth';
 
 export type Session =
-  | { kind: 'checking' }
+  | { kind: 'checking'; rechecking?: boolean }
   | { kind: 'error' }
   | { kind: 'guest' }
-  | { kind: 'authenticated'; user: User; account?: AccountCheck };
+  | { kind: 'authenticated'; user: User; rechecked?: boolean; account?: AccountCheck };
 
 /**
  * Состояние фоновой перепроверки аккаунта: пока оно задано, страница прежней сессии
@@ -13,20 +13,52 @@ export type Session =
  */
 export type AccountCheck = 'pending' | 'failed';
 
+/** Подписка на уход со вкладки и возврат на неё, пока активна сессия автора. */
+function useTabReturn(active: boolean, onVisible: () => void, onHidden: () => void) {
+  useEffect(() => {
+    if (!active) return;
+    const onReturn = () => {
+      if (document.visibilityState === 'hidden') onHidden();
+      else onVisible();
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [active, onVisible, onHidden]);
+}
+
+/** Тот же аккаунт сохраняет объект пользователя и ключ страницы, другой даёт новую сессию. */
+function confirmAccount(prev: Session, user: User): Session {
+  return prev.kind === 'authenticated' && prev.user.id === user.id && prev.user.email === user.email
+    ? { kind: 'authenticated', user: prev.user, rechecked: prev.rechecked }
+    : { kind: 'authenticated', user };
+}
+
 export function useSession() {
   const [session, setSession] = useState<Session>({ kind: 'checking' });
   const recheckRef = useRef<AbortController | null>(null);
+  // Полная проверка (checking) уже идёт: фоновая перепроверка её не дублирует.
+  const fullCheckRef = useRef(true);
 
   useEffect(() => {
     if (session.kind !== 'checking') return;
+    fullCheckRef.current = true;
     const controller = new AbortController();
     currentUser(controller.signal)
       .then((user) => {
         if (controller.signal.aborted) return;
-        setSession(user ? { kind: 'authenticated', user } : { kind: 'guest' });
+        fullCheckRef.current = false;
+        setSession(
+          user ? { kind: 'authenticated', user, rechecked: session.rechecking } : { kind: 'guest' },
+        );
       })
       .catch(() => {
-        if (!controller.signal.aborted) setSession({ kind: 'error' });
+        if (controller.signal.aborted) return;
+        fullCheckRef.current = false;
+        setSession({ kind: 'error' });
       });
     return () => controller.abort();
   }, [session]);
@@ -36,12 +68,25 @@ export function useSession() {
   const checkSession = useCallback(() => {
     recheckRef.current?.abort();
     recheckRef.current = null;
+    // Ставим синхронно: список из #24 вызывает checkSession в том же событии focus.
+    fullCheckRef.current = true;
     setSession({ kind: 'checking' });
+  }, []);
+
+  // При повторном 401 или несовпадении автора после /me ждём явного повтора.
+  const onUnauthorized = useCallback(() => {
+    recheckRef.current?.abort();
+    recheckRef.current = null;
+    setSession((current) => {
+      if (current.kind !== 'authenticated') return current;
+      return current.rechecked ? { kind: 'error' } : { kind: 'checking', rechecking: true };
+    });
   }, []);
 
   const onLogout = useCallback(() => {
     recheckRef.current?.abort();
     recheckRef.current = null;
+    fullCheckRef.current = false;
     setSession({ kind: 'guest' });
   }, []);
 
@@ -52,6 +97,7 @@ export function useSession() {
   }, []);
 
   const recheckSession = useCallback(() => {
+    if (fullCheckRef.current) return;
     recheckRef.current?.abort();
     const controller = new AbortController();
     recheckRef.current = controller;
@@ -64,13 +110,7 @@ export function useSession() {
           setSession({ kind: 'guest' });
           return;
         }
-        setSession((prev) =>
-          prev.kind === 'authenticated' &&
-          prev.user.id === user.id &&
-          prev.user.email === user.email
-            ? { kind: 'authenticated', user: prev.user }
-            : { kind: 'authenticated', user },
-        );
+        setSession((prev) => confirmAccount(prev, user));
       })
       .catch(() => {
         // Аккаунт не подтверждён: страница остаётся скрытой до успешного повтора.
@@ -78,28 +118,16 @@ export function useSession() {
       });
   }, [markAccount]);
 
-  const authenticated = session.kind === 'authenticated';
-  useEffect(() => {
-    if (!authenticated) return;
-    const onReturn = () => {
-      if (document.visibilityState !== 'hidden') {
-        recheckSession();
-        return;
-      }
-      // Скрываем заранее, чтобы при возврате на вкладку не мелькнул кадр прежней сессии.
-      // Незавершённую проверку отменяем: в фоне может войти другой пользователь, и поздний
-      // ответ прежнего /me не должен подтвердить аккаунт до нового возврата на вкладку.
-      recheckRef.current?.abort();
-      recheckRef.current = null;
-      markAccount('pending');
-    };
-    window.addEventListener('focus', onReturn);
-    document.addEventListener('visibilitychange', onReturn);
-    return () => {
-      window.removeEventListener('focus', onReturn);
-      document.removeEventListener('visibilitychange', onReturn);
-    };
-  }, [authenticated, markAccount, recheckSession]);
+  // Скрываем заранее, чтобы при возврате на вкладку не мелькнул кадр прежней сессии.
+  // Незавершённую проверку отменяем: в фоне может войти другой пользователь, и поздний
+  // ответ прежнего /me не должен подтвердить аккаунт до нового возврата на вкладку.
+  const hideAccount = useCallback(() => {
+    recheckRef.current?.abort();
+    recheckRef.current = null;
+    markAccount('pending');
+  }, [markAccount]);
 
-  return { session, checkSession, onLogout, recheckSession };
+  useTabReturn(session.kind === 'authenticated', recheckSession, hideAccount);
+
+  return { session, checkSession, onLogout, onUnauthorized, recheckSession };
 }
