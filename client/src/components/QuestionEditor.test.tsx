@@ -38,8 +38,12 @@ function edit(data = initial) {
       />
     );
   }
-  const view = render(<Form />);
-  return { saved: () => saved, unmount: view.unmount };
+  const view = render(
+    <form>
+      <Form />
+    </form>,
+  );
+  return { saved: () => saved, unmount: view.unmount, form: view.container.querySelector('form')! };
 }
 
 function question(index: number) {
@@ -58,6 +62,53 @@ function drag(from: HTMLElement, to: HTMLElement) {
   fireEvent.dragEnd(from, { dataTransfer });
 }
 
+describe.each([
+  { name: 'Текст вопроса', limit: 1000, missing: 'Введите текст вопроса.' },
+  { name: 'Вариант 1', limit: 500, missing: 'Введите текст варианта ответа.' },
+])('Проверка поля $name', ({ name, limit, missing }) => {
+  it('показывает ошибку при проверке и оставляет промежуточный ввод без изменений', () => {
+    const { form, saved } = edit();
+    const field = question(1).getByRole('textbox', { name });
+    const spaces = ' \t\u001c\u2003\u3000 ';
+    fireEvent.change(field, { target: { value: spaces } });
+    expect(field).toHaveValue(spaces);
+    expect(name === 'Вариант 1' ? saved()[0].options[0].text : saved()[0].text).toBe(spaces);
+    expect(screen.queryByText(missing)).not.toBeInTheDocument();
+    fireEvent.invalid(field);
+    expect(form.checkValidity()).toBe(false);
+    expect(field).toHaveAccessibleDescription(missing);
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(field, { target: { value: ' Текст ' } });
+    expect(form.checkValidity()).toBe(true);
+    expect(field).not.toHaveAttribute('aria-invalid');
+    expect(field).not.toHaveAttribute('aria-describedby');
+    expect(field).toHaveValue(' Текст ');
+  });
+
+  it('считает кодовые точки после Java strip, сохраняет внутренние пробелы', () => {
+    const { form } = edit();
+    const field = question(1).getByRole('textbox', { name });
+    const longest = '😀'.repeat(limit - 2) + ' я';
+    fireEvent.change(field, { target: { value: ' \u2003' + longest + '\u3000 ' } });
+    expect(form.checkValidity()).toBe(true);
+    fireEvent.change(field, { target: { value: longest + '😀' } });
+    expect(field).toHaveValue(longest + '😀');
+    fireEvent.invalid(field);
+    expect(form.checkValidity()).toBe(false);
+    expect(field).toHaveAccessibleDescription('Сократите текст до ' + limit + ' символов.');
+    fireEvent.change(field, { target: { value: longest } });
+    expect(form.checkValidity()).toBe(true);
+  });
+
+  it('учитывает неразрывный пробел на границе длины как Java strip', () => {
+    const { form } = edit();
+    const field = question(1).getByRole('textbox', { name });
+    fireEvent.change(field, { target: { value: 'я'.repeat(limit) + '\u00a0' } });
+    expect(field).toBeInvalid();
+    fireEvent.change(field, { target: { value: 'я'.repeat(limit) + ' ' } });
+    expect(form.checkValidity()).toBe(true);
+  });
+});
 describe('Редактирование', () => {
   it('создаёт пустые поля со стабильными идентификаторами и ограничениями V1', () => {
     const { saved } = edit([]);
@@ -66,13 +117,13 @@ describe('Редактирование', () => {
     const field = question(1).getByRole('textbox', { name: 'Текст вопроса' });
     expect(field).toHaveFocus();
     expect(field).toBeRequired();
-    expect(field).toHaveAttribute('maxlength', '1000');
+    expect(field).not.toHaveAttribute('maxlength');
     const first = saved()[0];
     expect(first.type).toBe('SINGLE_CHOICE');
     expect(first.options).toHaveLength(2);
     expect(first.options[0].id).not.toBe(first.options[1].id);
     const option = question(1).getByRole('textbox', { name: 'Вариант 1' });
-    expect(option).toHaveAttribute('maxlength', '500');
+    expect(option).not.toHaveAttribute('maxlength');
     expect(option).toBeRequired();
     fireEvent.change(field, { target: { value: 'Где?' } });
     fireEvent.change(option, { target: { value: 'Здесь' } });
