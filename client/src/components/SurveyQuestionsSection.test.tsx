@@ -169,8 +169,7 @@ describe('SurveyQuestionsSection: частичный отказ', () => {
       .mockImplementationOnce(async () => csrfResponse())
       .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse(first, 201))
-      .mockResolvedValueOnce(new Response('internal-db-host', { status: 500 }))
-      .mockResolvedValueOnce(jsonResponse([first]))
+      .mockResolvedValueOnce(new Response('internal-db-host', { status: 400 }))
       .mockImplementationOnce(async () => csrfResponse('csrf2'))
       .mockResolvedValueOnce(jsonResponse([first]))
       .mockResolvedValueOnce(jsonResponse(second, 201));
@@ -350,6 +349,7 @@ describe('SurveyQuestionsSection: потеря подтверждения POST �
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Загрузить с сервера' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Принять версию с сервера' }));
     expect(await screen.findByDisplayValue('Созданный вопрос')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeEnabled();
   });
@@ -436,6 +436,7 @@ describe('SurveyQuestionsSection: потеря подтверждения POST �
     expect(serverList).toHaveLength(2);
 
     fireEvent.click(screen.getByRole('button', { name: 'Загрузить с сервера' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Принять версию с сервера' }));
     expect(await screen.findByDisplayValue('Первый в серии')).toBeVisible();
     expect(screen.getByDisplayValue('Второй в серии')).toBeVisible();
     expect(questionGroup(1).getByRole('textbox', { name: 'Текст вопроса' })).toHaveValue(
@@ -445,7 +446,9 @@ describe('SurveyQuestionsSection: потеря подтверждения POST �
       'Второй в серии',
     );
   });
+});
 
+describe('SurveyQuestionsSection: обрыв тела ответа POST 201 (дефект 2)', () => {
   it('при обрыве тела ответа POST 201 тоже сверяет сервер через GET и блокирует дубль', async () => {
     let created = false;
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -601,5 +604,198 @@ describe('SurveyQuestionsSection: блокировка перетаскиван�
         hasError: false,
       }),
     );
+  });
+});
+
+const seriesQ1 = {
+  id: 10,
+  type: 'SINGLE_CHOICE',
+  text: 'Первый Q1',
+  options: [
+    { id: 100, text: 'А' },
+    { id: 101, text: 'Б' },
+  ],
+};
+const seriesQ2 = {
+  id: 11,
+  type: 'SINGLE_CHOICE',
+  text: 'Второй Q2',
+  options: [
+    { id: 110, text: 'В' },
+    { id: 111, text: 'Г' },
+  ],
+};
+
+function mockLatePostCommit() {
+  let postCount = 0;
+  let getAfterPost = 0;
+  const serverDb: unknown[] = [];
+  function handleGet() {
+    if (postCount >= 2 && ++getAfterPost >= 3 && serverDb.length === 1) serverDb.push(seriesQ2);
+    return jsonResponse([...serverDb]);
+  }
+  function handlePost() {
+    if (++postCount === 1) {
+      serverDb.push(seriesQ1);
+      return jsonResponse(seriesQ1, 201);
+    }
+    throw new TypeError('Connection dropped before late commit');
+  }
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (url === csrfUrl) return csrfResponse();
+    if (method === 'GET' && url === surveyUrl) return handleGet();
+    if (method === 'POST' && url === surveyUrl) return handlePost();
+    return new Response(null, { status: 404 });
+  });
+}
+
+describe('регрессии reviewer-d15-006: поздняя фиксация POST (сценарий 1)', () => {
+  it('при неопределённом POST вопроса с двумя одинаковыми GET блокирует повтор и сохраняет Q1 и ввод Q3', async () => {
+    const fetchMock = mockLatePostCommit();
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByRole('button', { name: 'Сохранить вопросы' });
+    addAndFillQuestion(1, 'Первый Q1', 'А', 'Б');
+    addAndFillQuestion(2, 'Второй Q2', 'В', 'Г');
+    addAndFillQuestion(3, 'Третий Q3', 'Д', 'Е');
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+    expect(screen.getByDisplayValue('Первый Q1')).toBeVisible();
+    expect(screen.getByDisplayValue('Второй Q2')).toBeVisible();
+    expect(screen.getByDisplayValue('Третий Q3')).toBeVisible();
+    const q2Posts = fetchMock.mock.calls.filter(
+      ([u, init]) =>
+        u === surveyUrl && init?.method === 'POST' && String(init.body).includes('Второй Q2'),
+    );
+    expect(q2Posts).toHaveLength(1);
+  });
+
+  it('при неопределённом POST варианта с неизменным GET тоже блокирует слепой повтор', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === csrfUrl) return csrfResponse();
+      if (method === 'GET' && url === surveyUrl) return jsonResponse([initialQ10]);
+      if (method === 'POST' && url === `${surveyUrl}/10/options`) {
+        throw new TypeError('Dropped before option late commit');
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByDisplayValue('Первый вопрос');
+    fireEvent.click(questionGroup(1).getByRole('button', { name: 'Добавить вариант' }));
+    fireEvent.change(questionGroup(1).getByRole('textbox', { name: 'Вариант 3' }), {
+      target: { value: 'Новый вариант' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+    expect(screen.getByDisplayValue('Новый вариант')).toBeVisible();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+});
+
+describe('регрессии reviewer-d15-006: чужие текст и порядок с теми же ID (сценарий 2)', () => {
+  it('не перезаписывает чужой текст и порядок вариантов с теми же ID после PATCH вопроса', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === csrfUrl) return csrfResponse();
+      if (method === 'GET' && url === surveyUrl) return jsonResponse([initialQ10]);
+      if (method === 'PATCH' && url === `${surveyUrl}/10`) {
+        return jsonResponse({
+          ...initialQ10,
+          text: 'Новый заголовок Б',
+          options: [
+            { id: 101, text: 'Нет' },
+            { id: 100, text: 'Точно да из А' },
+          ],
+        });
+      }
+      return jsonResponse(initialQ10);
+    });
+
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByDisplayValue('Первый вопрос');
+    fireEvent.change(questionGroup(1).getByRole('textbox', { name: 'Текст вопроса' }), {
+      target: { value: 'Новый заголовок Б' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('изменены в другой вкладке');
+    expect(screen.getByDisplayValue('Новый заголовок Б')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+    expect(
+      fetchMock.mock.calls.some(
+        ([u, i]) => String(u).includes('/options/') && i?.method === 'PATCH',
+      ),
+    ).toBe(false);
+    expect(fetchMock.mock.calls.some(([, i]) => i?.method === 'PUT')).toBe(false);
+  });
+});
+
+function mockConflictReloadSeries() {
+  let getStep = 0;
+  const getResponses = [
+    () => jsonResponse([]),
+    () => jsonResponse([]),
+    () => jsonResponse([seriesQ1, seriesQ2]),
+    () => new Response('db-down', { status: 500 }),
+  ];
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (url === csrfUrl) return csrfResponse();
+    if (method === 'GET') {
+      const fn = getResponses[getStep++];
+      return fn ? fn() : jsonResponse([seriesQ1, seriesQ2]);
+    }
+    if (method === 'POST' && String(init?.body).includes('Первый Q1')) {
+      return jsonResponse(seriesQ1, 201);
+    }
+    throw new TypeError('Dropped after Q2 commit');
+  });
+}
+
+describe('регрессии reviewer-d15-006: сохранность остатка при конфликте (сценарий 3)', () => {
+  it('сохраняет Q3 и локальную перестановку при сбое GET, отмене замены и заменяет лишь по решению', async () => {
+    mockConflictReloadSeries();
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByRole('button', { name: 'Сохранить вопросы' });
+    addAndFillQuestion(1, 'Первый Q1', 'А', 'Б');
+    addAndFillQuestion(2, 'Второй Q2', 'В', 'Г');
+    addAndFillQuestion(3, 'Остаток Q3', 'Д', 'Е');
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+
+    await screen.findByRole('alert');
+    fireEvent.click(questionGroup(3).getByRole('button', { name: 'Переместить вопрос 3 вверх' }));
+    expect(questionGroup(2).getByRole('textbox', { name: 'Текст вопроса' })).toHaveValue(
+      'Остаток Q3',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить с сервера' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить');
+    expect(questionGroup(2).getByRole('textbox', { name: 'Текст вопроса' })).toHaveValue(
+      'Остаток Q3',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить с сервера' }));
+    expect(await screen.findByRole('button', { name: 'Принять версию с сервера' })).toBeVisible();
+    expect(screen.getByDisplayValue('Остаток Q3')).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Оставить мой ввод' }));
+    expect(questionGroup(2).getByRole('textbox', { name: 'Текст вопроса' })).toHaveValue(
+      'Остаток Q3',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить с сервера' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Принять версию с сервера' }));
+    expect(await screen.findByDisplayValue('Второй Q2')).toBeVisible();
+    expect(screen.queryByDisplayValue('Остаток Q3')).not.toBeInTheDocument();
   });
 });

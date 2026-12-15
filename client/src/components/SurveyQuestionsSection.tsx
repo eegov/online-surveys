@@ -34,7 +34,9 @@ type ReadyState = {
   questions: ChoiceQuestion[];
   baseline: ServerQuestion[];
   saving: boolean;
+  checkingServer: boolean;
   conflict: boolean;
+  serverPreview: ServerQuestion[] | null;
   saveError: string;
   savedNotice: string;
 };
@@ -72,7 +74,14 @@ async function performSave({
   controllerRef,
 }: SaveDeps) {
   savingRef.current = true;
-  patchReady(setState, surveyId, { saving: true, conflict: false, saveError: '', savedNotice: '' });
+  patchReady(setState, surveyId, {
+    saving: true,
+    checkingServer: false,
+    conflict: false,
+    serverPreview: null,
+    saveError: '',
+    savedNotice: '',
+  });
   const controller = new AbortController();
   controllerRef.current = controller;
 
@@ -93,7 +102,9 @@ async function performSave({
       questions: result.questions,
       baseline: result.questions,
       saving: false,
+      checkingServer: false,
       conflict: false,
+      serverPreview: null,
       saveError: '',
       savedNotice: result.changed ? 'Вопросы сохранены.' : 'Изменений нет.',
     });
@@ -124,10 +135,53 @@ function buildReadyState(surveyId: string, loaded: ServerQuestion[]): ReadyState
     questions: loaded,
     baseline: loaded,
     saving: false,
+    checkingServer: false,
     conflict: false,
+    serverPreview: null,
     saveError: '',
     savedNotice: '',
   };
+}
+
+async function fetchServerPreview({
+  surveyId,
+  onExpired,
+  setState,
+  savingRef,
+  controllerRef,
+}: Omit<SaveDeps, 'current'>) {
+  savingRef.current = true;
+  patchReady(setState, surveyId, { checkingServer: true, saveError: '', savedNotice: '' });
+  const controller = new AbortController();
+  controllerRef.current = controller;
+
+  try {
+    const loaded = await loadQuestions(surveyId, controller.signal);
+    if (controller.signal.aborted) return;
+    patchReady(setState, surveyId, {
+      checkingServer: false,
+      serverPreview: loaded,
+      saveError: '',
+      savedNotice: '',
+    });
+  } catch (error: unknown) {
+    if (controller.signal.aborted) return;
+    if (isQuestionSessionExpired(error)) {
+      onExpired();
+      return;
+    }
+    patchReady(setState, surveyId, {
+      checkingServer: false,
+      saveError:
+        'Не удалось загрузить актуальный список с сервера. Ваш ввод сохранён; попробуйте снова.',
+      savedNotice: '',
+    });
+  } finally {
+    if (controllerRef.current === controller) {
+      controllerRef.current = null;
+      savingRef.current = false;
+    }
+  }
 }
 
 function useLoadEffect(
@@ -190,8 +244,10 @@ function useSurveyQuestions(
 
   const dirty =
     current.status === 'ready' && hasQuestionChanges(current.questions, current.baseline);
-  const saving = current.status === 'ready' && current.saving;
-  const hasError = current.status === 'ready' && (!!current.saveError || current.conflict);
+  const saving = current.status === 'ready' && (current.saving || current.checkingServer);
+  const hasError =
+    current.status === 'ready' &&
+    (Boolean(current.saveError) || current.conflict || current.serverPreview !== null);
 
   useEffect(() => {
     onStatusChange?.({ dirty, saving, hasError });
@@ -213,8 +269,31 @@ function useSurveyQuestions(
 
   function retryLoad() {
     if (savingRef.current || disabled) return;
+    if (current.status === 'ready' && current.conflict) {
+      void fetchServerPreview({ surveyId, onExpired, setState, savingRef, controllerRef });
+      return;
+    }
     setState({ surveyId, status: 'loading' });
     setReloadCount((count) => count + 1);
+  }
+
+  function applyServerPreview() {
+    if (savingRef.current || disabled || current.status !== 'ready' || !current.serverPreview) {
+      return;
+    }
+    patchReady(setState, surveyId, {
+      questions: current.serverPreview,
+      baseline: current.serverPreview,
+      conflict: false,
+      serverPreview: null,
+      saveError: '',
+      savedNotice: 'Загружен актуальный список с сервера.',
+    });
+  }
+
+  function keepLocalCopy() {
+    if (savingRef.current || disabled) return;
+    patchReady(setState, surveyId, { serverPreview: null });
   }
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -230,7 +309,40 @@ function useSurveyQuestions(
     void performSave({ surveyId, current, onExpired, setState, savingRef, controllerRef });
   }
 
-  return { current, updateQuestions, retryLoad, save };
+  return { current, updateQuestions, retryLoad, applyServerPreview, keepLocalCopy, save };
+}
+
+function ConflictPreviewBox({
+  preview,
+  locked,
+  onApply,
+  onKeepLocal,
+}: {
+  preview: readonly ServerQuestion[];
+  locked: boolean;
+  onApply: () => void;
+  onKeepLocal: () => void;
+}) {
+  return (
+    <div role="region" aria-label="Актуальная версия на сервере" className={styles.preview}>
+      <p>На сервере сейчас вопросов: {preview.length}. Замена перезапишет ваш локальный ввод.</p>
+      {preview.length > 0 && (
+        <ol className={styles.previewList}>
+          {preview.map((item) => (
+            <li key={item.id}>{item.text}</li>
+          ))}
+        </ol>
+      )}
+      <div className={styles.actions}>
+        <button type="button" disabled={locked} onClick={onApply}>
+          Принять версию с сервера
+        </button>
+        <button type="button" className={styles.retry} disabled={locked} onClick={onKeepLocal}>
+          Оставить мой ввод
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function ReadyQuestionsForm({
@@ -238,12 +350,16 @@ function ReadyQuestionsForm({
   locked,
   updateQuestions,
   retryLoad,
+  applyServerPreview,
+  keepLocalCopy,
   save,
 }: {
   current: ReadyState;
   locked: boolean;
   updateQuestions: (next: ChoiceQuestion[]) => void;
   retryLoad: () => void;
+  applyServerPreview: () => void;
+  keepLocalCopy: () => void;
   save: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   return (
@@ -271,10 +387,18 @@ function ReadyQuestionsForm({
         </button>
         {current.conflict && (
           <button type="button" className={styles.retry} disabled={locked} onClick={retryLoad}>
-            Загрузить с сервера
+            {current.checkingServer ? 'Проверяем сервер…' : 'Загрузить с сервера'}
           </button>
         )}
       </div>
+      {current.serverPreview !== null && (
+        <ConflictPreviewBox
+          preview={current.serverPreview}
+          locked={locked}
+          onApply={applyServerPreview}
+          onKeepLocal={keepLocalCopy}
+        />
+      )}
     </form>
   );
 }
@@ -286,12 +410,8 @@ export function SurveyQuestionsSection({
   disabled = false,
 }: SurveyQuestionsSectionProps) {
   const headingId = useId();
-  const { current, updateQuestions, retryLoad, save } = useSurveyQuestions(
-    surveyId,
-    onExpired,
-    onStatusChange,
-    disabled,
-  );
+  const { current, updateQuestions, retryLoad, applyServerPreview, keepLocalCopy, save } =
+    useSurveyQuestions(surveyId, onExpired, onStatusChange, disabled);
 
   return (
     <section className={styles.section} aria-labelledby={headingId}>
@@ -312,9 +432,11 @@ export function SurveyQuestionsSection({
       {current.status === 'ready' && (
         <ReadyQuestionsForm
           current={current}
-          locked={disabled || current.saving}
+          locked={disabled || current.saving || current.checkingServer}
           updateQuestions={updateQuestions}
           retryLoad={retryLoad}
+          applyServerPreview={applyServerPreview}
+          keepLocalCopy={keepLocalCopy}
           save={save}
         />
       )}

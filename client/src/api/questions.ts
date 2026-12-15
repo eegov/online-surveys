@@ -61,6 +61,8 @@ const CONFLICT_DRIFT_MESSAGE =
   'Вопросы уже изменены в другой вкладке. Ваши правки сохранены на экране; загрузите актуальный список с сервера.';
 const CONFLICT_UNCERTAIN_POST_MESSAGE =
   'Ответ сервера потерян, но список на сервере изменился. Чтобы не создать дубль и не перезаписать чужие правки, загрузите актуальный список с сервера; ваш ввод сохранён.';
+const CONFLICT_UNCERTAIN_LATE_POST_MESSAGE =
+  'Ответ сервера при создании потерян. Запись ещё может зафиксироваться на сервере, поэтому повторная отправка заблокирована; загрузите актуальный список с сервера, ваш ввод сохранён.';
 const CONFLICT_CHECK_FAILED_MESSAGE =
   'Ответ сервера потерян, не удалось проверить актуальное состояние. Загрузите список с сервера перед повтором; ваш ввод сохранён.';
 
@@ -274,30 +276,74 @@ interface SyncContext {
   baseline: ServerQuestion[];
   explicitDeletedQuestions: Set<number>;
   explicitDeletedOptions: Map<number, Set<number>>;
+  explicitEditedOptions: Map<number, Set<number>>;
+  explicitReorderedOptionQuestions: Set<number>;
+  explicitReorderedQuestions: boolean;
   appliedSteps: number;
   checkpoint: () => void;
 }
 
-function buildExplicitDeletions(
+function isOrderChangedFromBase(
+  desired: readonly { id: number | string }[],
+  base: readonly { id: number }[],
+): boolean {
+  const desiredIds = new Set(desired.map((item) => item.id));
+  const keptBaseIds = base.filter((item) => desiredIds.has(item.id)).map((item) => item.id);
+  let seenNew = false;
+  let keptIndex = 0;
+  for (const item of desired) {
+    if (typeof item.id === 'string') {
+      seenNew = true;
+      continue;
+    }
+    if (seenNew || item.id !== keptBaseIds[keptIndex]) return true;
+    keptIndex++;
+  }
+  return false;
+}
+
+function buildAuthorIntents(
   desired: readonly ChoiceQuestion[],
   initialBaseline: readonly ServerQuestion[],
 ) {
   const desiredQIds = new Set(desired.map((q) => q.id));
   const explicitDeletedQuestions = new Set<number>();
   const explicitDeletedOptions = new Map<number, Set<number>>();
+  const explicitEditedOptions = new Map<number, Set<number>>();
+  const explicitReorderedOptionQuestions = new Set<number>();
+
   for (const baseQ of initialBaseline) {
     if (!desiredQIds.has(baseQ.id)) {
       explicitDeletedQuestions.add(baseQ.id);
       continue;
     }
     const desiredQ = desired.find((q) => q.id === baseQ.id);
-    const desiredOptIds = new Set(desiredQ?.options.map((opt) => opt.id) ?? []);
-    const removed = new Set(
-      baseQ.options.filter((opt) => !desiredOptIds.has(opt.id)).map((opt) => opt.id),
+    const desiredOpts = desiredQ?.options ?? [];
+    const desiredOptIds = new Set(desiredOpts.map((opt) => opt.id));
+    explicitDeletedOptions.set(
+      baseQ.id,
+      new Set(baseQ.options.filter((opt) => !desiredOptIds.has(opt.id)).map((opt) => opt.id)),
     );
-    explicitDeletedOptions.set(baseQ.id, removed);
+    const baseOptById = new Map(baseQ.options.map((opt) => [opt.id, opt.text]));
+    const edited = new Set<number>();
+    for (const opt of desiredOpts) {
+      if (typeof opt.id === 'number' && baseOptById.get(opt.id) !== stripJava(opt.text)) {
+        edited.add(opt.id);
+      }
+    }
+    explicitEditedOptions.set(baseQ.id, edited);
+    if (isOrderChangedFromBase(desiredOpts, baseQ.options)) {
+      explicitReorderedOptionQuestions.add(baseQ.id);
+    }
   }
-  return { explicitDeletedQuestions, explicitDeletedOptions };
+
+  return {
+    explicitDeletedQuestions,
+    explicitDeletedOptions,
+    explicitEditedOptions,
+    explicitReorderedOptionQuestions,
+    explicitReorderedQuestions: isOrderChangedFromBase(desired, initialBaseline),
+  };
 }
 
 function mapQuestionInList(
@@ -328,11 +374,40 @@ function replaceBaselineQuestion(baseline: ServerQuestion[], saved: ServerQuesti
   if (index >= 0) baseline[index] = saved;
 }
 
-function assertExpectedOptionIds(expectedIds: Set<number>, actual: readonly ServerOption[]) {
-  const hasForeign = actual.some((opt) => !expectedIds.has(opt.id));
-  if (hasForeign || actual.length !== expectedIds.size) {
+function assertExpectedQuestion(expected: ServerQuestion, actual: ServerQuestion) {
+  if (!sameServerQuestion(expected, actual)) {
     throw new QuestionApiError(CONFLICT_DRIFT_MESSAGE, { conflict: true });
   }
+}
+
+function assertAddedSingleOption(currentBase: ServerQuestion, saved: ServerQuestion): ServerOption {
+  const known = new Set(currentBase.options.map((item) => item.id));
+  const added = saved.options.filter((item) => !known.has(item.id));
+  const kept = saved.options.filter((item) => known.has(item.id));
+  const sameExisting =
+    saved.id === currentBase.id &&
+    saved.type === currentBase.type &&
+    saved.text === currentBase.text &&
+    kept.length === currentBase.options.length &&
+    kept.every(
+      (opt, idx) =>
+        opt.id === currentBase.options[idx].id && opt.text === currentBase.options[idx].text,
+    );
+  if (!sameExisting || added.length !== 1 || saved.options.length !== known.size + 1) {
+    throw new QuestionApiError(CONFLICT_DRIFT_MESSAGE, { conflict: true });
+  }
+  return added[0];
+}
+
+async function handleUncertainPost(ctx: SyncContext, error: unknown): Promise<never> {
+  if (!(error instanceof QuestionApiError) || !error.uncertain || ctx.signal.aborted) {
+    throw error;
+  }
+  const serverNow = await fetchServerOrConflict(ctx);
+  if (!sameServerState(serverNow, ctx.baseline)) {
+    throw new QuestionApiError(CONFLICT_UNCERTAIN_POST_MESSAGE, { conflict: true });
+  }
+  throw new QuestionApiError(CONFLICT_UNCERTAIN_LATE_POST_MESSAGE, { conflict: true });
 }
 
 async function fetchServerOrConflict(ctx: SyncContext): Promise<ServerQuestion[]> {
@@ -376,7 +451,6 @@ async function addNewOptions(
   for (let i = 0; i < question.options.length; i++) {
     const option = question.options[i];
     if (typeof option.id !== 'string') continue;
-    const known = new Set(currentBase.options.map((item) => item.id));
     let saved: ServerQuestion;
     try {
       saved = await sendAndParse(
@@ -389,14 +463,11 @@ async function addNewOptions(
         { text: option.text },
       );
     } catch (error: unknown) {
-      await handleUncertainMutation(ctx, error, () => null);
+      await handleUncertainPost(ctx, error);
       throw error;
     }
-    const added = saved.options.filter((item) => !known.has(item.id));
-    if (added.length !== 1 || saved.options.length !== known.size + 1) {
-      throw new QuestionApiError(CONFLICT_DRIFT_MESSAGE, { conflict: true });
-    }
-    const nextOptions = question.options.with(i, { ...option, id: added[0].id });
+    const created = assertAddedSingleOption(currentBase, saved);
+    const nextOptions = question.options.with(i, { ...option, id: created.id });
     ctx.questions[qIndex] = { ...question, options: nextOptions };
     question.options = nextOptions;
     currentBase = saved;
@@ -413,10 +484,17 @@ async function updateChangedOptions(
   base: ServerQuestion,
 ): Promise<ServerQuestion> {
   let currentBase = base;
+  const editedIds = ctx.explicitEditedOptions.get(base.id);
   for (const option of question.options) {
+    if (typeof option.id !== 'number' || !editedIds?.has(option.id)) continue;
     const savedOption = currentBase.options.find((item) => item.id === option.id);
     if (!savedOption || stripJava(option.text) === savedOption.text) continue;
-    const expectedIds = new Set(currentBase.options.map((item) => item.id));
+    const expectedQuestion: ServerQuestion = {
+      ...currentBase,
+      options: currentBase.options.map((o) =>
+        o.id === option.id ? { ...o, text: stripJava(option.text) } : o,
+      ),
+    };
     try {
       currentBase = await sendAndParse(
         `${qUrl}/options/${option.id}`,
@@ -427,16 +505,11 @@ async function updateChangedOptions(
         parseQuestion,
         { text: option.text },
       );
-      assertExpectedOptionIds(expectedIds, currentBase.options);
+      assertExpectedQuestion(expectedQuestion, currentBase);
       replaceBaselineQuestion(ctx.baseline, currentBase);
       ctx.checkpoint();
     } catch (error: unknown) {
-      const expected = mapQuestionInList(ctx.baseline, currentBase.id, (q) => ({
-        ...q,
-        options: q.options.map((o) =>
-          o.id === option.id ? { ...o, text: stripJava(option.text) } : o,
-        ),
-      }));
+      const expected = mapQuestionInList(ctx.baseline, currentBase.id, () => expectedQuestion);
       await handleUncertainMutation(ctx, error, (serverNow) =>
         sameServerState(serverNow, expected) ? serverNow : null,
       );
@@ -455,9 +528,10 @@ async function deleteRemovedOptions(
   const toDelete = ctx.explicitDeletedOptions.get(base.id) ?? new Set<number>();
   for (const optionId of toDelete) {
     if (!currentBase.options.some((item) => item.id === optionId)) continue;
-    const expectedIds = new Set(
-      currentBase.options.filter((item) => item.id !== optionId).map((item) => item.id),
-    );
+    const expectedQuestion: ServerQuestion = {
+      ...currentBase,
+      options: currentBase.options.filter((item) => item.id !== optionId),
+    };
     try {
       currentBase = await sendAndParse(
         `${qUrl}/options/${optionId}`,
@@ -467,14 +541,11 @@ async function deleteRemovedOptions(
         ctx.signal,
         parseQuestion,
       );
-      assertExpectedOptionIds(expectedIds, currentBase.options);
+      assertExpectedQuestion(expectedQuestion, currentBase);
       replaceBaselineQuestion(ctx.baseline, currentBase);
       ctx.checkpoint();
     } catch (error: unknown) {
-      const expected = mapQuestionInList(ctx.baseline, currentBase.id, (q) => ({
-        ...q,
-        options: q.options.filter((o) => o.id !== optionId),
-      }));
+      const expected = mapQuestionInList(ctx.baseline, currentBase.id, () => expectedQuestion);
       await handleUncertainMutation(ctx, error, (serverNow) =>
         sameServerState(serverNow, expected) ? serverNow : null,
       );
@@ -490,9 +561,15 @@ async function reorderQuestionOptions(
   qUrl: string,
   base: ServerQuestion,
 ) {
-  if (sameIdOrder(question.options, base.options)) return;
+  if (
+    !ctx.explicitReorderedOptionQuestions.has(base.id) ||
+    sameIdOrder(question.options, base.options)
+  ) {
+    return;
+  }
   const ids = question.options.map((option) => option.id as number);
-  const expectedIds = new Set(ids);
+  const reorderedOptions = reorderByIds(base.options, ids);
+  const expectedQuestion = reorderedOptions ? { ...base, options: reorderedOptions } : null;
   try {
     const saved = await sendAndParse(
       `${qUrl}/options/order`,
@@ -503,13 +580,13 @@ async function reorderQuestionOptions(
       parseQuestion,
       { ids },
     );
-    assertExpectedOptionIds(expectedIds, saved.options);
+    if (!expectedQuestion) throw new QuestionApiError(CONFLICT_DRIFT_MESSAGE, { conflict: true });
+    assertExpectedQuestion(expectedQuestion, saved);
     replaceBaselineQuestion(ctx.baseline, saved);
     ctx.checkpoint();
   } catch (error: unknown) {
-    const reorderedOptions = reorderByIds(base.options, ids);
-    const expected = reorderedOptions
-      ? mapQuestionInList(ctx.baseline, base.id, (q) => ({ ...q, options: reorderedOptions }))
+    const expected = expectedQuestion
+      ? mapQuestionInList(ctx.baseline, base.id, () => expectedQuestion)
       : null;
     await handleUncertainMutation(ctx, error, (serverNow) =>
       expected && sameServerState(serverNow, expected) ? serverNow : null,
@@ -534,7 +611,11 @@ async function syncExistingQuestions(ctx: SyncContext) {
     if (!base) throw new QuestionApiError(CONFLICT_DRIFT_MESSAGE, { conflict: true });
 
     if (question.type !== base.type || stripJava(question.text) !== base.text) {
-      const expectedIds = new Set(base.options.map((item) => item.id));
+      const expectedQuestion: ServerQuestion = {
+        ...base,
+        type: question.type,
+        text: stripJava(question.text),
+      };
       try {
         base = await sendAndParse(
           `/api/surveys/${ctx.surveyId}/questions/${base.id}`,
@@ -545,15 +626,11 @@ async function syncExistingQuestions(ctx: SyncContext) {
           parseQuestion,
           { type: question.type, text: question.text },
         );
-        assertExpectedOptionIds(expectedIds, base.options);
+        assertExpectedQuestion(expectedQuestion, base);
         replaceBaselineQuestion(ctx.baseline, base);
         ctx.checkpoint();
       } catch (error: unknown) {
-        const expected = mapQuestionInList(ctx.baseline, base.id, (q) => ({
-          ...q,
-          type: question.type,
-          text: stripJava(question.text),
-        }));
+        const expected = mapQuestionInList(ctx.baseline, base.id, () => expectedQuestion);
         await handleUncertainMutation(ctx, error, (serverNow) =>
           sameServerState(serverNow, expected) ? serverNow : null,
         );
@@ -577,7 +654,7 @@ async function createNewQuestions(ctx: SyncContext) {
         options: question.options.map((option) => option.text),
       });
     } catch (error: unknown) {
-      await handleUncertainMutation(ctx, error, () => null);
+      await handleUncertainPost(ctx, error);
       throw error;
     }
     if (saved.options.length !== question.options.length) {
@@ -616,10 +693,11 @@ async function deleteRemovedQuestions(ctx: SyncContext) {
 }
 
 async function reorderSurveyQuestions(ctx: SyncContext) {
-  if (sameIdOrder(ctx.questions, ctx.baseline)) return;
+  if (!ctx.explicitReorderedQuestions || sameIdOrder(ctx.questions, ctx.baseline)) return;
   const ids = ctx.questions.map((question) => question.id as number);
+  const expected = reorderByIds(ctx.baseline, ids);
   try {
-    ctx.baseline = await sendAndParse(
+    const saved = await sendAndParse(
       `/api/surveys/${ctx.surveyId}/questions/order`,
       'PUT',
       ctx.token,
@@ -628,9 +706,12 @@ async function reorderSurveyQuestions(ctx: SyncContext) {
       parseQuestionList,
       { ids },
     );
+    if (!expected || !sameServerState(expected, saved)) {
+      throw new QuestionApiError(CONFLICT_DRIFT_MESSAGE, { conflict: true });
+    }
+    ctx.baseline = saved;
     ctx.checkpoint();
   } catch (error: unknown) {
-    const expected = reorderByIds(ctx.baseline, ids);
     await handleUncertainMutation(ctx, error, (serverNow) =>
       expected && sameServerState(serverNow, expected) ? serverNow : null,
     );
@@ -657,15 +738,14 @@ export async function syncSurveyQuestions(
     throw new QuestionApiError(CONFLICT_DRIFT_MESSAGE, { conflict: true });
   }
 
-  const deletions = buildExplicitDeletions(desired, initialBaseline);
+  const intents = buildAuthorIntents(desired, initialBaseline);
   const ctx: SyncContext = {
     surveyId,
     token,
     signal,
     questions: desired.map(cloneChoice),
     baseline: initialBaseline.map(cloneServer),
-    explicitDeletedQuestions: deletions.explicitDeletedQuestions,
-    explicitDeletedOptions: deletions.explicitDeletedOptions,
+    ...intents,
     appliedSteps: 0,
     checkpoint() {
       ctx.appliedSteps++;
