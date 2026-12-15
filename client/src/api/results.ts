@@ -68,6 +68,14 @@ function validAccount(id: User['id']) {
   return typeof id === 'number' ? Number.isSafeInteger(id) && id > 0 : validId(id);
 }
 
+async function checkFailure(response: Response) {
+  if (response.status === 401) return 'expired' as const;
+  if (response.status === 409 && (await readJson(response))?.code === 'SESSION_CHANGED')
+    return 'changed' as const;
+  if ([403, 404].includes(response.status)) return 'forbidden' as const;
+  throw await responseError(response);
+}
+
 export async function fetchResults(id: string, userId: User['id'], signal: AbortSignal) {
   if (!validId(id)) return 'forbidden';
   if (!validAccount(userId)) throw new Error('Некорректный идентификатор пользователя');
@@ -76,9 +84,7 @@ export async function fetchResults(id: string, userId: User['id'], signal: Abort
     cache: 'no-store',
     headers: { 'X-Expected-User-Id': String(userId) },
   });
-  if ([401, 409].includes(response.status)) return 'expired';
-  if ([403, 404].includes(response.status)) return 'forbidden';
-  if (response.status !== 200) throw await responseError(response);
+  if (response.status !== 200) return checkFailure(response);
   const data = readResults(await readJson(response));
   signal.throwIfAborted();
   // Ответ результатов не содержит автора. Проверяем сессию до показа данных.

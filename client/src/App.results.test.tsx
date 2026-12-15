@@ -54,8 +54,8 @@ it('показывает результаты автора по точному I
   });
 });
 
-it.each([401, 409])('закрывает страницу при %i', async (status) => {
-  request().mockResolvedValueOnce(failure(status));
+it('закрывает страницу при 401', async () => {
+  request().mockResolvedValueOnce(failure(401));
   open();
   expect(await screen.findByRole('heading', { name: 'Вход' })).toBeVisible();
   hidden();
@@ -159,5 +159,108 @@ it.each(
   request().mockResolvedValueOnce(Response.json({ ...data, questions }));
   open();
   expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось');
+  hidden();
+});
+
+const changed = () =>
+  Response.json({ code: 'SESSION_CHANGED', message: 'PRIVATE' }, { status: 409 });
+
+it('при А → Б → А не показывает данные Б и перепроверяет сессию только по запросу', async () => {
+  let account = 1;
+  let deliver!: () => void;
+  let confirm!: () => void;
+  const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (url === '/api/auth/me') {
+      const snapshot = Response.json({ ...user, id: account });
+      if (!confirm)
+        return new Promise<Response>((resolve) => {
+          confirm = () => resolve(snapshot);
+        });
+      return snapshot;
+    }
+    const expected = new Headers(init?.headers).get('X-Expected-User-Id');
+    const reply =
+      expected !== String(account) ? changed() : account === 2 ? Response.json(data) : failure(404);
+    if (!deliver)
+      return new Promise<Response>((resolve) => {
+        deliver = () => resolve(reply);
+      });
+    return reply;
+  });
+  open();
+  account = 2;
+  await act(async () => confirm());
+  expect(request.mock.calls[1][1]?.headers).toMatchObject({ 'X-Expected-User-Id': '1' });
+  account = 1;
+  await act(async () => deliver());
+  hidden();
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('alert')).toHaveTextContent('Аккаунт изменился');
+  fireEvent.click(screen.getByRole('button', { name: 'Проверить сессию' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Нет доступа');
+  expect(request).toHaveBeenCalledTimes(4);
+  hidden();
+});
+
+it('при сбое контрольного /me не показывает то, что уже пришло с сервера', async () => {
+  request().mockResolvedValueOnce(Response.json(data)).mockResolvedValueOnce(failure(500));
+  open();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить результаты');
+  hidden();
+});
+
+it('скрывает данные при уходе и не восстанавливает после ошибки /me', async () => {
+  request()
+    .mockResolvedValueOnce(Response.json(data))
+    .mockResolvedValueOnce(me())
+    .mockResolvedValueOnce(failure(500));
+  open();
+  await screen.findByText('Ответ автора');
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  hidden();
+  visibility.mockReturnValue('visible');
+  fireEvent(document, new Event('visibilitychange'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось проверить сессию');
+  hidden();
+});
+
+it('не смешивает соседние идентификаторы Long при проверке аккаунта', async () => {
+  const id = '9007199254740993';
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ ...user, id }))
+    .mockResolvedValueOnce(Response.json(data))
+    .mockResolvedValueOnce(Response.json({ ...user, id: '9007199254740992' }));
+  open();
+  expect(await screen.findByRole('heading', { name: 'Вход' })).toBeVisible();
+  expect(fetch.mock.calls[1][1]?.headers).toMatchObject({ 'X-Expected-User-Id': id });
+  hidden();
+});
+
+it('игнорирует отложенный контрольный /me после смены сессии', async () => {
+  let finish!: (r: Response) => void;
+  const late = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const fetch = request()
+    .mockResolvedValueOnce(Response.json(data))
+    .mockReturnValueOnce(late)
+    .mockResolvedValueOnce(Response.json({ ...user, id: 2 }))
+    .mockResolvedValueOnce(failure(404));
+  open();
+  await screen.findByText('Загружаем результаты…');
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+  fireEvent.focus(window);
+  await screen.findByRole('alert');
+  expect(fetch.mock.calls[2][1]?.signal?.aborted).toBe(true);
+  await act(async () => finish(me()));
+  hidden();
+});
+
+it('не считает постороннюю ошибку 409 сменой сессии', async () => {
+  request().mockResolvedValueOnce(failure(409));
+  open();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить результаты');
   hidden();
 });

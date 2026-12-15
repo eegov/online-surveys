@@ -9,27 +9,10 @@ interface Props {
   checkSession: () => void;
 }
 
-type State = 'loading' | 'forbidden' | 'error' | SurveyResultsData;
+type State = 'loading' | 'changed' | 'forbidden' | 'error' | SurveyResultsData;
 
 function ResultsView({ id, userId, onExpired, checkSession }: Props & { id: string }) {
   const [state, setState] = useState<State>('loading');
-
-  useEffect(() => {
-    function refresh() {
-      if (document.visibilityState === 'visible') checkSession();
-    }
-    function restore(event: PageTransitionEvent) {
-      if (event.persisted) refresh();
-    }
-    window.addEventListener('focus', refresh);
-    window.addEventListener('pageshow', restore);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('pageshow', restore);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [checkSession]);
 
   useEffect(() => {
     if (state !== 'loading') return;
@@ -47,6 +30,15 @@ function ResultsView({ id, userId, onExpired, checkSession }: Props & { id: stri
     return () => controller.abort();
   }, [id, userId, onExpired, state]);
 
+  if (state === 'changed')
+    return (
+      <section>
+        <p role="alert">Аккаунт изменился. Проверьте сессию, чтобы открыть результаты.</p>
+        <button type="button" onClick={checkSession}>
+          Проверить сессию
+        </button>
+      </section>
+    );
   if (state === 'error')
     return <SurveyResults status="error" onRetry={() => setState('loading')} />;
   if (typeof state === 'string') return <SurveyResults status={state} />;
@@ -55,5 +47,31 @@ function ResultsView({ id, userId, onExpired, checkSession }: Props & { id: stri
 
 export function ResultsPage(props: Props) {
   const { id } = useParams<'id'>();
+  const { checkSession } = props;
+  const [hidden, setHidden] = useState(document.visibilityState === 'hidden');
+  useEffect(() => {
+    function refresh() {
+      if (document.visibilityState === 'visible') checkSession();
+      else setHidden(true);
+    }
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) refresh();
+    }
+    function hide() {
+      setHidden(true);
+    }
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', restore);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('pageshow', restore);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [checkSession]);
+
+  if (hidden) return null;
   return <ResultsView key={JSON.stringify([id, props.userId])} id={id!} {...props} />;
 }
