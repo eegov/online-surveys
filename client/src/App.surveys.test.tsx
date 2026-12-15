@@ -43,7 +43,11 @@ describe('кабинет автора', () => {
       headers: { 'X-Expected-User-Id': '1' },
     });
     finish(Response.json([survey]));
-    expect(await screen.findByRole('row', { name: 'Расписание Опубликован 12' })).toBeVisible();
+    expect(
+      await screen.findByRole('row', {
+        name: 'Расписание Опубликован 12 Результаты опроса «Расписание»',
+      }),
+    ).toBeVisible();
     fireEvent.change(screen.getByLabelText('Состояние опроса'), { target: { value: 'DRAFT' } });
     expect(screen.getByRole('status')).toHaveTextContent('Нет опросов с таким состоянием');
     expect(request.mock.calls.map(([url]) => url)).toEqual([me, list]);
@@ -270,4 +274,67 @@ it('отклоняет соседний Long в заголовке, даже к�
   openSurveys();
   expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось проверить сессию');
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('из списка открывает результаты и возвращается с точным ID автора', async () => {
+  const id = '9007199254740993';
+  const exact = () =>
+    new Response('{"id":9007199254740993,"email":"one@example.org"}', {
+      headers: { 'X-User-Id': id },
+    });
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(exact())
+    .mockResolvedValueOnce(
+      new Response(
+        '[{"id":9007199254740995,"title":"Расписание","status":"PUBLISHED","completedCount":12}]',
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ title: survey.title, completedCount: 12, questions: [] }),
+    )
+    .mockResolvedValueOnce(exact())
+    .mockResolvedValueOnce(
+      new Response(
+        '[{"id":9007199254740995,"title":"Расписание","status":"PUBLISHED","completedCount":12}]',
+      ),
+    );
+  openSurveys();
+  const link = await screen.findByRole('link', { name: 'Результаты опроса «Расписание»' });
+  expect(link).toHaveAttribute('href', '/surveys/9007199254740995/results');
+  fireEvent.click(link);
+  expect(
+    await screen.findByRole('heading', { name: 'Результаты опроса «Расписание»' }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('link', { name: 'К списку опросов' }));
+  expect(await screen.findByRole('table')).toBeVisible();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    me,
+    list,
+    '/api/surveys/9007199254740995/results',
+    me,
+    list,
+  ]);
+  for (const index of [1, 2, 4])
+    expect(new Headers(request.mock.calls[index][1]?.headers).get('X-Expected-User-Id')).toBe(id);
+});
+
+it('при несовпадении X-User-Id в контрольном /me скрывает результаты', async () => {
+  const exact = (id: string) =>
+    new Response('{"id":9007199254740993,"email":"one@example.org"}', {
+      headers: { 'X-User-Id': id },
+    });
+  vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(exact('9007199254740993'))
+    .mockResolvedValueOnce(
+      Response.json({ title: 'Чужие данные', completedCount: 12, questions: [] }),
+    )
+    .mockResolvedValueOnce(exact('9007199254740992'));
+  render(
+    <MemoryRouter initialEntries={['/surveys/9007199254740995/results']}>
+      <App />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить результаты');
+  expect(document.body).not.toHaveTextContent('Чужие данные');
 });

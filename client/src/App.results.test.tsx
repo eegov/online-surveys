@@ -264,3 +264,17 @@ it('не считает постороннюю ошибку 409 сменой с�
   expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить результаты');
   hidden();
 });
+
+it('показывает соседние Long в вопросах и вариантах без округления', async () => {
+  const body = JSON.stringify({
+    ...data,
+    questions: [choice, { id: 2, text: 'Почему?', type: 'TEXT', answers: ['Ответ'] }],
+  })
+    .replace('"id":1,', '"id":9007199254740992,')
+    .replace('"id":2,', '"id":9007199254740993,')
+    .replace('"optionId":7', '"optionId":9223372036854775807');
+  request().mockResolvedValueOnce(new Response(body)).mockResolvedValueOnce(me());
+  open();
+  expect(await screen.findByText('2 пропуска')).toBeVisible();
+  expect(screen.getByText('Ответ')).toBeVisible();
+});

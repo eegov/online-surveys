@@ -5,7 +5,7 @@ type DistributionRow = {
   count: number;
   // Проценты от 0 до 100 приходят с сервера вместе с основанием расчёта.
   percentage: number;
-} & ({ kind: 'OPTION'; optionId: number } | { kind: 'OTHER' | 'SKIPPED'; optionId: null });
+} & ({ kind: 'OPTION'; optionId: number | string } | { kind: 'OTHER' | 'SKIPPED'; optionId: null });
 
 interface ChoiceResult {
   type: 'SINGLE_CHOICE' | 'MULTIPLE_CHOICE';
@@ -14,7 +14,7 @@ interface ChoiceResult {
   otherAnswers?: readonly string[];
 }
 
-type QuestionResult = { id: number; text: string } & (
+type QuestionResult = { id: number | string; text: string } & (
   ChoiceResult | { type: 'TEXT'; answers: readonly string[] }
 );
 

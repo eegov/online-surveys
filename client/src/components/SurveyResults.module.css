@@ -1,6 +1,7 @@
 .results {
   container-type: inline-size;
   max-width: 46rem;
+  margin-top: 1rem;
   overflow-wrap: anywhere;
   line-height: 1.5;
 }

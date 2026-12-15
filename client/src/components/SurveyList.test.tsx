@@ -1,7 +1,11 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { fireEvent, render as renderView, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { SurveyList, type SurveySummary } from './SurveyList';
 
+function render(view: React.ReactElement) {
+  return renderView(view, { wrapper: MemoryRouter });
+}
 const surveys: readonly SurveySummary[] = [
   { id: 1, title: 'Выбор темы', status: 'DRAFT', completedCount: 0 },
   { id: 2, title: 'Расписание занятий', status: 'PUBLISHED', completedCount: 12 },
@@ -26,7 +30,7 @@ describe('список опросов автора', () => {
     for (const [index, status] of ['Черновик', 'Опубликован', 'Закрыт'].entries()) {
       const survey = surveys[index];
       const row = within(table).getByRole('row', {
-        name: `${survey.title} ${status} ${survey.completedCount}`,
+        name: `${survey.title} ${status} ${survey.completedCount} Результаты опроса «${survey.title}»`,
       });
       expect(within(row).getByRole('rowheader')).toHaveTextContent(survey.title);
     }
@@ -60,7 +64,11 @@ describe('список опросов автора', () => {
     rerender(
       <SurveyList surveys={[{ ...surveys[1], title: 'Новое расписание', completedCount: 13 }]} />,
     );
-    expect(screen.getByRole('row', { name: 'Новое расписание Опубликован 13' })).toBeVisible();
+    expect(
+      screen.getByRole('row', {
+        name: 'Новое расписание Опубликован 13 Результаты опроса «Новое расписание»',
+      }),
+    ).toBeVisible();
     rerender(<SurveyList surveys={[]} />);
     expect(screen.queryByText('Новое расписание')).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('У вас пока нет опросов');

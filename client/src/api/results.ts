@@ -1,6 +1,7 @@
 import type { SurveyResultsData } from '../components/SurveyResults';
 import { currentUser, type User } from './auth';
 import { readJson, responseError } from './errors';
+import { isLongId, exactId } from './longId';
 
 type Question = SurveyResultsData['questions'][number];
 type Choice = Exclude<Question, { type: 'TEXT' }>;
@@ -15,7 +16,7 @@ function strings(values: unknown) {
 }
 
 function validKind(row: Row) {
-  if (row.kind === 'OPTION') return Number.isSafeInteger(row.optionId) && row.optionId > 0;
+  if (row.kind === 'OPTION') return isLongId(row.optionId);
   return (row.kind === 'OTHER' || row.kind === 'SKIPPED') && row.optionId === null;
 }
 
@@ -42,8 +43,7 @@ function validChoice(question: Choice) {
 }
 
 function validQuestion(question: Question) {
-  if (!Number.isSafeInteger(question?.id) || question.id <= 0 || typeof question.text !== 'string')
-    return false;
+  if (!isLongId(question?.id) || typeof question.text !== 'string') return false;
   return question.type === 'TEXT' ? strings(question.answers) : validChoice(question);
 }
 
@@ -54,18 +54,10 @@ function readResults(data: SurveyResultsData): SurveyResultsData {
     !count(data.completedCount) ||
     !Array.isArray(data.questions) ||
     !data.questions.every(validQuestion) ||
-    new Set(data.questions.map((q) => q.id)).size !== data.questions.length
+    new Set(data.questions.map((q) => String(q.id))).size !== data.questions.length
   )
     throw new Error('Некорректные результаты');
   return data;
-}
-
-function validId(id: string) {
-  return /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n;
-}
-
-function validAccount(id: User['id']) {
-  return typeof id === 'number' ? Number.isSafeInteger(id) && id > 0 : validId(id);
 }
 
 async function checkFailure(response: Response) {
@@ -77,19 +69,23 @@ async function checkFailure(response: Response) {
 }
 
 export async function fetchResults(id: string, userId: User['id'], signal: AbortSignal) {
-  if (!validId(id)) return 'forbidden';
-  if (!validAccount(userId)) throw new Error('Некорректный идентификатор пользователя');
+  if (!isLongId(id)) return 'forbidden';
+  if (!isLongId(userId)) throw new Error('Некорректный идентификатор пользователя');
   const response = await fetch('/api/surveys/' + id + '/results', {
     signal,
     cache: 'no-store',
     headers: { 'X-Expected-User-Id': String(userId) },
   });
   if (response.status !== 200) return checkFailure(response);
-  const data = readResults(await readJson(response));
+  const data = readResults(
+    JSON.parse(await response.text(), (key, value, context?: { source?: string }) =>
+      exactId(key === 'optionId' ? 'id' : key, value, context),
+    ),
+  );
   signal.throwIfAborted();
   // Ответ результатов не содержит автора. Проверяем сессию до показа данных.
   const current = await currentUser(signal);
-  return current && validAccount(current.id) && String(current.id) === String(userId)
+  return current && isLongId(current.id) && String(current.id) === String(userId)
     ? data
     : 'expired';
 }

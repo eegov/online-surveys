@@ -137,3 +137,23 @@
     display: none;
   }
 }
+
+.results {
+  display: inline-block;
+  margin-left: 0.75rem;
+  color: #0969da;
+  text-underline-offset: 0.2em;
+}
+
+.results:focus-visible {
+  outline: 3px solid #0969da;
+  outline-offset: 3px;
+}
+
+@container (width < 38rem) {
+  .results {
+    flex-basis: 100%;
+    margin-left: 0;
+    padding-block: 0.625rem;
+  }
+}

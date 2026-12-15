@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { Link } from 'react-router';
 import { statusNames, type SurveySummary } from '../api/surveys';
 import styles from './SurveyList.module.css';
 
@@ -61,7 +62,14 @@ function FilteredSurveys({ surveys }: Props) {
                 <td>{statusNames[survey.status]}</td>
                 <td>
                   <span aria-hidden="true">Завершённые прохождения</span>
-                  {survey.completedCount}
+                  {survey.completedCount}{' '}
+                  <Link
+                    className={styles.results}
+                    to={'/surveys/' + survey.id + '/results'}
+                    aria-label={'Результаты опроса «' + survey.title + '»'}
+                  >
+                    Результаты
+                  </Link>
                 </td>
               </tr>
             ))}

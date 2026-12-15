@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router';
+import { Link, useParams } from 'react-router';
 import { fetchResults } from '../api/results';
 import { SurveyResults, type SurveyResultsData } from '../components/SurveyResults';
 
@@ -73,5 +73,10 @@ export function ResultsPage(props: Props) {
   }, [checkSession]);
 
   if (hidden) return null;
-  return <ResultsView key={JSON.stringify([id, props.userId])} id={id!} {...props} />;
+  return (
+    <>
+      <Link to="/surveys">К списку опросов</Link>
+      <ResultsView key={JSON.stringify([id, props.userId])} id={id!} {...props} />
+    </>
+  );
 }
