@@ -1,0 +1,53 @@
+package io.github.eegov.surveys.survey;
+
+import io.github.eegov.surveys.auth.AuthUser;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * HTTP-операции создания, чтения, редактирования и удаления черновика опроса.
+ * Все маршруты защищены серверной сессией и CSRF через {@link io.github.eegov.surveys.auth.SecurityConfig};
+ * идентификатор автора берётся только из {@link AuthUser}.
+ */
+@RestController
+@RequestMapping("/api/surveys")
+public class SurveyDraftController {
+
+    private final SurveyDraftService draftService;
+
+    public SurveyDraftController(SurveyDraftService draftService) {
+        this.draftService = draftService;
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public SurveyDraft create(@AuthenticationPrincipal AuthUser user, @RequestBody SurveyDraftRequest request) {
+        return draftService.create(user.getId(), request.title(), request.description());
+    }
+
+    @GetMapping("/{id}")
+    public SurveyDraft get(@AuthenticationPrincipal AuthUser user, @PathVariable Long id) {
+        return draftService.get(user.getId(), id);
+    }
+
+    @PatchMapping("/{id}")
+    public SurveyDraft update(@AuthenticationPrincipal AuthUser user, @PathVariable Long id,
+            @RequestBody SurveyDraftRequest request) {
+        return draftService.update(user.getId(), id, request.title(), request.description());
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@AuthenticationPrincipal AuthUser user, @PathVariable Long id) {
+        draftService.delete(user.getId(), id);
+    }
+}
