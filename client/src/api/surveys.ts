@@ -33,9 +33,16 @@ function isSurvey(value: unknown): value is SurveySummary {
 }
 
 /** null означает, что нужно перепроверить сессию, а пустой массив — что у автора нет опросов. */
-export async function fetchSurveys(signal: AbortSignal): Promise<SurveySummary[] | null> {
-  const response = await fetch('/api/surveys', { signal, cache: 'no-store' });
-  if (response.status === 401) return null;
+export async function fetchSurveys(
+  signal: AbortSignal,
+  userId: string | number,
+): Promise<SurveySummary[] | null> {
+  const response = await fetch('/api/surveys', {
+    signal,
+    cache: 'no-store',
+    headers: { 'X-Expected-User-Id': String(userId) },
+  });
+  if (response.status === 401 || response.status === 409) return null;
   if (response.status !== 200) throw new Error('Не удалось загрузить опросы.');
 
   const rows: unknown = await response.json();

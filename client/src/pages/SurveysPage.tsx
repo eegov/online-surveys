@@ -4,14 +4,37 @@ import { SurveyList } from '../components/SurveyList';
 
 type State = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; surveys: SurveySummary[] };
 
-export function SurveysPage({ onUnauthorized }: { onUnauthorized: () => void }) {
+interface Props {
+  userId: string | number;
+  onUnauthorized: () => void;
+  checkSession: () => void;
+}
+
+export function SurveysPage({ userId, onUnauthorized, checkSession }: Props) {
+  useEffect(() => {
+    function onReturn() {
+      if (document.visibilityState === 'visible') checkSession();
+    }
+    function onRestore(event: PageTransitionEvent) {
+      if (event.persisted) onReturn();
+    }
+    window.addEventListener('focus', onReturn);
+    window.addEventListener('pageshow', onRestore);
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      window.removeEventListener('focus', onReturn);
+      window.removeEventListener('pageshow', onRestore);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [checkSession]);
+
   const [state, setState] = useState<State>({ kind: 'loading' });
 
   useEffect(() => {
     if (state.kind !== 'loading') return;
     const controller = new AbortController();
     const { signal } = controller;
-    fetchSurveys(signal)
+    fetchSurveys(signal, userId)
       .then((surveys) => {
         if (signal.aborted) return;
         if (surveys === null) onUnauthorized();
@@ -21,7 +44,7 @@ export function SurveysPage({ onUnauthorized }: { onUnauthorized: () => void }) 
         if (!signal.aborted) setState({ kind: 'error' });
       });
     return () => controller.abort();
-  }, [state.kind, onUnauthorized]);
+  }, [state.kind, onUnauthorized, userId]);
 
   return (
     <section>

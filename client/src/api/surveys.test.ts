@@ -10,7 +10,7 @@ const survey = {
 
 function load(response: Response) {
   vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(response);
-  return fetchSurveys(new AbortController().signal);
+  return fetchSurveys(new AbortController().signal, 1);
 }
 
 describe('GET /api/surveys', () => {
@@ -19,9 +19,9 @@ describe('GET /api/surveys', () => {
     await expect(load(Response.json(rows))).resolves.toEqual(rows);
   });
 
-  it.each([401, 403, 404, 500, 201])('не читает тело ошибки %i', async (status) => {
+  it.each([401, 409, 403, 404, 500, 201])('не читает тело ошибки %i', async (status) => {
     const response = Response.json({ message: 'internal-host' }, { status });
-    if (status === 401) await expect(load(response)).resolves.toBeNull();
+    if (status === 401 || status === 409) await expect(load(response)).resolves.toBeNull();
     else await expect(load(response)).rejects.toThrow('Не удалось загрузить опросы');
     expect(response.bodyUsed).toBe(false);
   });

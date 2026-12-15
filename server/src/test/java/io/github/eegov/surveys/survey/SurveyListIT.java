@@ -137,6 +137,38 @@ class SurveyListIT {
         assertThat(author.get("/api/surveys").statusCode()).isEqualTo(HttpStatus.UNAUTHORIZED.value());
     }
 
+    @Test
+    void expectedUserCannotSelectAnotherAuthorsList() throws Exception {
+        Browser first = loggedIn("first@example.com");
+        Browser second = loggedIn("second@example.com");
+        long firstId = userId("first@example.com");
+        survey(firstId, "Первый", "DRAFT", MONDAY);
+        survey(userId("second@example.com"), "Второй", "DRAFT", MONDAY);
+        HttpRequest request = HttpRequest.newBuilder(uri("/api/surveys"))
+                .header("X-Expected-User-Id", Long.toString(firstId)).GET().build();
+
+        HttpResponse<String> own = first.client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(own.statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertThat(own.body()).contains("Первый").doesNotContain("Второй");
+
+        HttpResponse<String> changed = second.client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(changed.statusCode()).isEqualTo(HttpStatus.CONFLICT.value());
+        assertThat(changed.body()).isEmpty();
+    }
+
+    @Test
+    void largeSurveyIdIsSentAsAnExactJsonNumber() throws Exception {
+        Browser author = loggedIn("large@example.com");
+        jdbcTemplate.update("insert into survey (id, author_id, title, status) "
+                + "overriding system value values (9007199254740993, ?, 'Large', 'DRAFT')",
+                userId("large@example.com"));
+
+        HttpResponse<String> response = author.get("/api/surveys");
+        assertThat(response.statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertThat(response.body()).contains("\"id\":9007199254740993");
+    }
+
+
     private List<Row> list(Browser browser) throws Exception {
         HttpResponse<String> response = browser.get("/api/surveys");
         assertThat(response.statusCode()).isEqualTo(HttpStatus.OK.value());

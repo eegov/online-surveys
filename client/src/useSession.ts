@@ -26,7 +26,7 @@ export function useSession() {
     return () => controller.abort();
   }, [session]);
 
-  // Если /me подтверждает вход, а защищённый запрос снова получает 401, ждём явного повтора.
+  // При повторном 401 или несовпадении автора после /me ждём явного повтора.
   const onUnauthorized = useCallback(() => {
     setSession((current) => {
       if (current.kind !== 'authenticated') return current;

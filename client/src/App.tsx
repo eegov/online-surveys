@@ -37,7 +37,12 @@ export default function App() {
             path="surveys"
             element={
               signedIn ? (
-                <SurveysPage key={session.user.id} onUnauthorized={onUnauthorized} />
+                <SurveysPage
+                  key={session.user.id}
+                  userId={session.user.id}
+                  checkSession={checkSession}
+                  onUnauthorized={onUnauthorized}
+                />
               ) : (
                 <Navigate to="/login" replace />
               )

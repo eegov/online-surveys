@@ -40,6 +40,7 @@ describe('кабинет автора', () => {
     expect(request).toHaveBeenNthCalledWith(2, list, {
       signal: expect.any(AbortSignal),
       cache: 'no-store',
+      headers: { 'X-Expected-User-Id': '1' },
     });
     finish(Response.json([survey]));
     expect(await screen.findByRole('row', { name: 'Расписание Опубликован 12' })).toBeVisible();
@@ -78,6 +79,70 @@ describe('кабинет автора', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Повторить загрузку' }));
     expect(await screen.findByText(/У вас пока нет опросов/)).toHaveAttribute('role', 'status');
     expect(request.mock.calls.map(([url]) => url)).toEqual([me, list, list]);
+  });
+});
+
+describe('смена сессии в соседней вкладке', () => {
+  const nextSurvey = { ...survey, title: 'Опрос второго автора' };
+
+  it('при смене между /me и списком повторяет чтение под новой подписью', async () => {
+    const { pending, finish } = deferredList();
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(author))
+      .mockResolvedValueOnce(new Response(null, { status: 409 }))
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(Response.json([nextSurvey]));
+    openSurveys();
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    expect(screen.queryByText(author.email)).not.toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    finish(Response.json(other));
+    expect(await screen.findByText(nextSurvey.title)).toBeVisible();
+    expect(screen.getByText(other.email)).toBeVisible();
+    const headers = request.mock.calls
+      .filter(([url]) => url === list)
+      .map(([, init]) => new Headers(init?.headers).get('X-Expected-User-Id'));
+    expect(headers).toEqual(['1', '2']);
+  });
+
+  it.each(['focus', 'visibilitychange'])(
+    'убирает прежний список при %s до ответа /me',
+    async (event) => {
+      const { pending, finish } = deferredList();
+      vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(Response.json(author))
+        .mockResolvedValueOnce(Response.json([survey]))
+        .mockReturnValueOnce(pending)
+        .mockResolvedValueOnce(Response.json([nextSurvey]));
+      openSurveys();
+      await screen.findByText(survey.title);
+      if (event === 'focus') fireEvent.focus(window);
+      else fireEvent(document, new Event('visibilitychange'));
+      expect(screen.queryByText(survey.title)).not.toBeInTheDocument();
+      expect(screen.queryByText(author.email)).not.toBeInTheDocument();
+      finish(Response.json(other));
+      expect(await screen.findByText(nextSurvey.title)).toBeVisible();
+      expect(screen.getByText(other.email)).toBeVisible();
+    },
+  );
+
+  it('при возврате игнорирует запоздалый список предыдущей сессии', async () => {
+    const { pending, finish } = deferredList();
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(author))
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(Response.json(other))
+      .mockResolvedValueOnce(Response.json([nextSurvey]));
+    openSurveys();
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    fireEvent.focus(window);
+    expect(await screen.findByText(nextSurvey.title)).toBeVisible();
+    expect(request.mock.calls[1][1]?.signal?.aborted).toBe(true);
+    await act(async () => finish(Response.json([survey])));
+    expect(screen.getByText(other.email)).toBeVisible();
+    expect(screen.queryByText(survey.title)).not.toBeInTheDocument();
   });
 });
 
