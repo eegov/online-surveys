@@ -9,7 +9,7 @@ Web-приложение для создания и проведения онл�
 |---|---|
 | `server/` | сервер: Java 21, Spring Boot 4, PostgreSQL, Flyway, сборка Maven |
 | `client/` | клиент: React, TypeScript, Vite, React Router |
-| `scripts/` | скрипт сбора метрик качества |
+| `scripts/` | запуск проекта, проверки, сбор метрик качества и работа с YouGile |
 | `.github/workflows/` | пайплайны CI, проверки PR, релиз |
 | `compose.yaml` | PostgreSQL для локальной разработки |
 
@@ -55,12 +55,28 @@ java -jar target/survey-server.jar --spring.profiles.active=prod
 
 ## Проверки
 
+Из корня репозитория запустите одну из команд. Нужны Node.js 24 и npm, для сервера также JDK 21
+и работающий Docker. В PowerShell можно использовать `npm.cmd` вместо `npm`.
+
 ```bash
-cd server && ./mvnw checkstyle:check verify   # линтер, модульные и интеграционные тесты, покрытие
-cd client && npm run lint && npm run format:check && npm test && npm run build
+npm run verify          # сначала сервер, затем клиент
+npm run verify:server   # Checkstyle, Maven verify, тесты с покрытием и сборка JAR
+npm run verify:client   # ESLint, Prettier, Vitest с покрытием и сборка клиента
 ```
 
-Интеграционные тесты сервера запускают PostgreSQL в Docker через Testcontainers, поэтому Docker должен работать.
+При первом сбое команда возвращает ненулевой код и пропускает оставшиеся шаги. Любое предупреждение
+или ошибка Checkstyle и ESLint останавливает проверку. Если каталога `client/node_modules` нет,
+перед проверкой клиента скрипт выполняет `npm ci` в `client/`.
+
+Maven Wrapper запускает модульные тесты через Surefire и интеграционные через Failsafe.
+Testcontainers сам поднимает PostgreSQL в Docker. Запускать базу из `compose.yaml` для тестов не нужно.
+В `DataModelIT` тест `surveyIsSavedAndRead` проверяет запись опроса и чтение из базы после очистки контекста JPA.
+
+| Отчёт | Сервер | Клиент |
+|---|---|---|
+| Линтер | `server/target/checkstyle-result.xml` | `client/reports/eslint.json` после отдельного запуска `npm --prefix client run lint:report` |
+| Тесты | `server/target/surefire-reports/`, `server/target/failsafe-reports/` | `client/reports/junit.xml` |
+| Покрытие | `server/target/site/jacoco/index.html` | `client/coverage/index.html` |
 
 ## Порядок работы
 

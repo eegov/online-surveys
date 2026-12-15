@@ -129,14 +129,20 @@ git switch -c feature/ONL-10-survey-crud
 
 ## 4. Контроль качества кода
 
+Перед сдачей запустите `npm run verify` из корня репозитория. Сервер и клиент можно проверить отдельно
+командами `npm run verify:server` и `npm run verify:client`. Окружение и пути к отчётам приведены
+в [README.md](README.md#проверки). Команды из таблицы выполняйте в `server/` или `client/` соответственно.
+
 | Часть | Инструмент | Что проверяет | Как запустить |
 |---|---|---|---|
 | Сервер | Checkstyle | стиль и типичные ошибки Java, [server/config/checkstyle/checkstyle.xml](server/config/checkstyle/checkstyle.xml) | `./mvnw checkstyle:check` |
 | Клиент | ESLint | ошибки TypeScript и React, правила hooks, сложность функций | `npm run lint` |
 | Клиент | Prettier | единое форматирование | `npm run format:check`, исправить: `npm run format` |
 
-Нарушения уровня error ломают сборку. Нарушения уровня warning (длинные строки, «магические числа»,
-сложность метода выше 10, TODO) сборку не ломают, но считаются в метрике предупреждений линтера.
+Локально, в CI и в Release у Checkstyle и ESLint должно быть ноль ошибок и ноль предупреждений.
+Например, одного комментария `TODO` в Java или вызова `console.log` в TypeScript достаточно для отказа.
+Отчёты Checkstyle (XML) и ESLint (`npm run lint:report`, JSON) сохраняют исходные уровни нарушений.
+Скрипт `scripts/collect_metrics.py` считает ошибки и предупреждения отдельно.
 
 ## 5. Пайплайны
 

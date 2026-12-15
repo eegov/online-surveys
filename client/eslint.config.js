@@ -5,7 +5,6 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
-// Ошибки ломают сборку в CI, предупреждения (warn) только считаются в метриках.
 export default tseslint.config(
   { ignores: ['dist', 'coverage', 'reports'] },
   {
