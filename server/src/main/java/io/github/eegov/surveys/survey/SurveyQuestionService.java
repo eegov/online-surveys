@@ -24,7 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>Позиции вопросов в опросе и вариантов в вопросе идут подряд с единицы. Изменяющие операции
  * блокируют строку опроса до конца транзакции, чтобы одновременные правки одного опроса не выдали
- * одинаковые позиции.
+ * одинаковые позиции. Вопрос и вариант читаются только после блокировки: иначе правка, ждавшая
+ * блокировку, записала бы позицию, которую успела поменять другая транзакция. Чужой опрос
+ * не блокируется: автор сверяется до блокировки.
  */
 @Service
 @Transactional
@@ -162,12 +164,16 @@ public class SurveyQuestionService {
 
     /**
      * Черновик автора. Чужой и несуществующий опрос дают одно и то же исключение. Идентификатор автора
-     * читается из ссылки без загрузки пользователя.
+     * читается из ссылки без загрузки пользователя. Автор опроса не меняется, поэтому сверяется до
+     * блокировки; состояние перечитывается уже под блокировкой.
      */
     private Survey ownDraft(Long authorId, Long surveyId, LockModeType lock) {
-        Survey survey = surveyId == null ? null : entityManager.find(Survey.class, surveyId, lock);
+        Survey survey = surveyId == null ? null : entityManager.find(Survey.class, surveyId);
         if (survey == null || !Objects.equals(survey.getAuthor().getId(), authorId)) {
             throw new SurveyContentNotFoundException(SURVEY, surveyId);
+        }
+        if (lock != LockModeType.NONE) {
+            entityManager.refresh(survey, lock);
         }
         if (survey.getStatus() != SurveyStatus.DRAFT) {
             throw new SurveyContentLockedException(surveyId, survey.getStatus());
@@ -175,18 +181,13 @@ public class SurveyQuestionService {
         return survey;
     }
 
-    /** Вопрос из черновика автора; опрос блокируется для изменения. */
+    /** Вопрос из черновика автора, прочитанный после блокировки опроса. */
     private Question ownQuestion(Long authorId, Long questionId) {
-        Question question = questionId == null ? null : questions.findById(questionId).orElse(null);
-        if (question == null) {
-            throw new SurveyContentNotFoundException(QUESTION, questionId);
-        }
-        try {
-            ownDraft(authorId, question.getSurvey().getId(), LockModeType.PESSIMISTIC_WRITE);
-        } catch (SurveyContentNotFoundException foreign) {
-            throw new SurveyContentNotFoundException(QUESTION, questionId);
-        }
-        return question;
+        Long surveyId = questionId == null ? null : questions.findSurveyIdById(questionId).orElse(null);
+        lockOwnDraft(authorId, surveyId, QUESTION, questionId);
+        // Вопрос мог удалить тот, кто держал блокировку раньше.
+        return questions.findById(questionId)
+                .orElseThrow(() -> new SurveyContentNotFoundException(QUESTION, questionId));
     }
 
     /** Вопрос с выбором из черновика автора. Текстовые вопросы относятся к отдельной задаче. */
@@ -198,18 +199,27 @@ public class SurveyQuestionService {
         return question;
     }
 
-    /** Вариант из черновика автора: проверяется вся цепочка вариант, вопрос, опрос, автор. */
+    /**
+     * Вариант из черновика автора, прочитанный после блокировки опроса: опрос берётся по цепочке
+     * вариант, вопрос, опрос, затем сверяется автор.
+     */
     private AnswerOption ownOption(Long authorId, Long optionId) {
-        AnswerOption option = optionId == null ? null : options.findById(optionId).orElse(null);
-        if (option == null) {
-            throw new SurveyContentNotFoundException(OPTION, optionId);
+        Long surveyId = optionId == null ? null : options.findSurveyIdById(optionId).orElse(null);
+        lockOwnDraft(authorId, surveyId, OPTION, optionId);
+        return options.findById(optionId)
+                .orElseThrow(() -> new SurveyContentNotFoundException(OPTION, optionId));
+    }
+
+    /** Блокирует черновик автора; если его нет или он чужой, сообщает об отсутствии самого элемента. */
+    private void lockOwnDraft(Long authorId, Long surveyId, String kind, Long id) {
+        if (surveyId == null) {
+            throw new SurveyContentNotFoundException(kind, id);
         }
         try {
-            ownQuestion(authorId, option.getQuestion().getId());
+            ownDraft(authorId, surveyId, LockModeType.PESSIMISTIC_WRITE);
         } catch (SurveyContentNotFoundException foreign) {
-            throw new SurveyContentNotFoundException(OPTION, optionId);
+            throw new SurveyContentNotFoundException(kind, id);
         }
-        return option;
     }
 
     private List<SurveyQuestion> questionsOf(Long surveyId) {

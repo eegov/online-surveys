@@ -8,8 +8,10 @@ import io.github.eegov.surveys.user.UserRepository;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +20,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -34,6 +38,11 @@ class SurveyQuestionServiceIT {
     private static final int THREADS = 2;
 
     private static final int ADDITIONS_PER_THREAD = 5;
+
+    /** Сколько ждать, пока параллельный вызов упрётся в блокировку или ответит. */
+    private static final long WAIT_MILLIS = 10_000;
+
+    private static final long POLL_MILLIS = 20;
 
     private static final String EMOJI = "😀";
 
@@ -64,6 +73,9 @@ class SurveyQuestionServiceIT {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     private User alice;
     private User bob;
@@ -244,6 +256,7 @@ class SurveyQuestionServiceIT {
             assertLocked(() -> service.addOption(aliceId, question, "Новый"));
             assertLocked(() -> service.updateOption(aliceId, option, "Новый"));
             assertLocked(() -> service.deleteOption(aliceId, option));
+            assertLocked(() -> service.reorderOptions(aliceId, question, List.of(option)));
             assertThat(rows(QUESTION_ROWS, survey)).containsExactly("1:SINGLE_CHOICE:Вопрос");
             assertThat(rows(OPTION_ROWS, question)).containsExactly("1:Да", "2:Нет");
         }
@@ -319,6 +332,73 @@ class SurveyQuestionServiceIT {
         List<Integer> expected = IntStream.rangeClosed(1, THREADS * ADDITIONS_PER_THREAD).boxed().toList();
         assertThat(jdbcTemplate.queryForList("select position from question where survey_id = ? order by position",
                 Integer.class, survey)).isEqualTo(expected);
+    }
+
+    /**
+     * Правка, ждавшая блокировку опроса, читает вариант уже после неё и не возвращает позицию,
+     * которую успела поменять другая транзакция.
+     */
+    @Test
+    void editWaitingForSurveyLockKeepsPositionsCommittedMeanwhile() throws Exception {
+        Long survey = draftOf(alice);
+        Long question = addQuestion(alice, survey, "Вопрос");
+        Long yes = service.list(alice.getId(), survey).getFirst().options().getFirst().id();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> edit = new TransactionTemplate(transactionManager).execute(status -> {
+                lockSurveyRow(survey);
+                Future<?> waiting = executor.submit(() -> service.updateOption(alice.getId(), yes, "Конечно"));
+                awaitWaitingForLock();
+                // Параллельная перестановка: «Да» и «Нет» меняются местами и фиксируются раньше правки.
+                jdbcTemplate.update("update answer_option set position = 3 - position where question_id = ?",
+                        question);
+                return waiting;
+            });
+            edit.get(WAIT_MILLIS, TimeUnit.MILLISECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        assertThat(rows(OPTION_ROWS, question)).containsExactly("1:Нет", "2:Конечно");
+    }
+
+    /** Чужой опрос отклоняется сразу и не ждёт, пока владелец закончит правку. */
+    @Test
+    void anotherAuthorDoesNotWaitForOwnersLock() throws Exception {
+        Long bobsSurvey = draftOf(bob);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                lockSurveyRow(bobsSurvey);
+                Future<?> attempt = executor.submit(() -> service.addQuestion(alice.getId(), bobsSurvey,
+                        QuestionType.SINGLE_CHOICE, "Взлом", List.of("Да")));
+                assertThatThrownBy(() -> attempt.get(WAIT_MILLIS, TimeUnit.MILLISECONDS))
+                        .isInstanceOf(ExecutionException.class)
+                        .hasCauseInstanceOf(SurveyContentNotFoundException.class);
+            });
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private void lockSurveyRow(Long survey) {
+        jdbcTemplate.queryForObject("select id from survey where id = ? for update", Long.class, survey);
+    }
+
+    private void awaitWaitingForLock() {
+        long deadline = System.currentTimeMillis() + WAIT_MILLIS;
+        while (count("select count(*) from pg_locks where not granted and pid <> ?",
+                jdbcTemplate.queryForObject("select pg_backend_pid()", Long.class)) == 0) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new AssertionError("Правка не дошла до блокировки опроса");
+            }
+            try {
+                Thread.sleep(POLL_MILLIS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+        }
     }
 
     private Long draftOf(User author) {
