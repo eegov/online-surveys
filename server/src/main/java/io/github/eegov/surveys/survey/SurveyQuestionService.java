@@ -81,9 +81,15 @@ public class SurveyQuestionService {
 
     /** Меняет текст и тип вопроса; варианты ответа сохраняются. */
     public SurveyQuestion updateQuestion(Long authorId, Long questionId, QuestionType type, String text) {
+        return updateQuestion(authorId, null, questionId, type, text);
+    }
+
+    /** Меняет текст и тип вопроса указанного черновика; варианты ответа сохраняются. */
+    public SurveyQuestion updateQuestion(Long authorId, Long surveyId, Long questionId, QuestionType type,
+            String text) {
         QuestionType validType = choiceType(type);
         String validText = validQuestionText(text);
-        Question question = ownChoiceQuestion(authorId, questionId);
+        Question question = ownChoiceQuestion(authorId, surveyId, questionId);
 
         question.setType(validType);
         question.setText(validText);
@@ -93,12 +99,17 @@ public class SurveyQuestionService {
 
     /** Удаляет вопрос; его варианты удаляет каскад базы данных, следующие вопросы сдвигаются вверх. */
     public void deleteQuestion(Long authorId, Long questionId) {
-        Question question = ownQuestion(authorId, questionId);
-        Long surveyId = question.getSurvey().getId();
+        deleteQuestion(authorId, null, questionId);
+    }
+
+    /** Удаляет вопрос указанного черновика; его варианты удаляет каскад базы данных. */
+    public void deleteQuestion(Long authorId, Long surveyId, Long questionId) {
+        Question question = ownQuestion(authorId, surveyId, questionId);
+        Long ownerSurveyId = question.getSurvey().getId();
 
         questions.delete(question);
         questions.flush();
-        renumberQuestions(questions.findBySurveyIdOrderByPositionAscIdAsc(surveyId));
+        renumberQuestions(questions.findBySurveyIdOrderByPositionAscIdAsc(ownerSurveyId));
         questions.flush();
     }
 
@@ -116,8 +127,13 @@ public class SurveyQuestionService {
 
     /** Добавляет вариант в конец списка вариантов вопроса. */
     public SurveyQuestion addOption(Long authorId, Long questionId, String text) {
+        return addOption(authorId, null, questionId, text);
+    }
+
+    /** Добавляет вариант в конец списка вариантов вопроса указанного черновика. */
+    public SurveyQuestion addOption(Long authorId, Long surveyId, Long questionId, String text) {
         String validText = validOptionText(text);
-        Question question = ownChoiceQuestion(authorId, questionId);
+        Question question = ownChoiceQuestion(authorId, surveyId, questionId);
 
         List<AnswerOption> current = options.findByQuestionIdOrderByPositionAscIdAsc(questionId);
         options.save(new AnswerOption(question, nextPosition(current.size()), validText));
@@ -127,8 +143,13 @@ public class SurveyQuestionService {
 
     /** Меняет текст варианта. */
     public SurveyQuestion updateOption(Long authorId, Long optionId, String text) {
+        return updateOption(authorId, null, null, optionId, text);
+    }
+
+    /** Меняет текст варианта указанного вопроса и черновика. */
+    public SurveyQuestion updateOption(Long authorId, Long surveyId, Long questionId, Long optionId, String text) {
         String validText = validOptionText(text);
-        AnswerOption option = ownOption(authorId, optionId);
+        AnswerOption option = ownOption(authorId, surveyId, questionId, optionId);
 
         option.setText(validText);
         options.flush();
@@ -137,7 +158,12 @@ public class SurveyQuestionService {
 
     /** Удаляет вариант, если он не последний у вопроса; следующие варианты сдвигаются вверх. */
     public SurveyQuestion deleteOption(Long authorId, Long optionId) {
-        AnswerOption option = ownOption(authorId, optionId);
+        return deleteOption(authorId, null, null, optionId);
+    }
+
+    /** Удаляет вариант указанного вопроса и черновика, если он не последний у вопроса. */
+    public SurveyQuestion deleteOption(Long authorId, Long surveyId, Long questionId, Long optionId) {
+        AnswerOption option = ownOption(authorId, surveyId, questionId, optionId);
         Question question = option.getQuestion();
         List<AnswerOption> current = options.findByQuestionIdOrderByPositionAscIdAsc(question.getId());
         if (current.size() == 1) {
@@ -155,7 +181,12 @@ public class SurveyQuestionService {
 
     /** Задаёт новый порядок вариантов. Список должен содержать каждый вариант вопроса ровно один раз. */
     public SurveyQuestion reorderOptions(Long authorId, Long questionId, List<Long> optionIds) {
-        Question question = ownChoiceQuestion(authorId, questionId);
+        return reorderOptions(authorId, null, questionId, optionIds);
+    }
+
+    /** Задаёт новый порядок вариантов указанного вопроса и черновика. */
+    public SurveyQuestion reorderOptions(Long authorId, Long surveyId, Long questionId, List<Long> optionIds) {
+        Question question = ownChoiceQuestion(authorId, surveyId, questionId);
         List<AnswerOption> current = options.findByQuestionIdOrderByPositionAscIdAsc(questionId);
 
         renumberOptions(inRequestedOrder(current, AnswerOption::getId, optionIds, "варианты"));
@@ -187,8 +218,11 @@ public class SurveyQuestionService {
     }
 
     /** Вопрос из черновика автора, прочитанный после блокировки опроса. */
-    private Question ownQuestion(Long authorId, Long questionId) {
+    private Question ownQuestion(Long authorId, Long expectedSurveyId, Long questionId) {
         Long surveyId = questionId == null ? null : questions.findSurveyIdById(questionId).orElse(null);
+        if (expectedSurveyId != null && !Objects.equals(expectedSurveyId, surveyId)) {
+            throw new SurveyContentNotFoundException(QUESTION, questionId);
+        }
         lockOwnDraft(authorId, surveyId, QUESTION, questionId);
         // Вопрос мог удалить тот, кто держал блокировку раньше.
         return questions.findById(questionId)
@@ -196,8 +230,8 @@ public class SurveyQuestionService {
     }
 
     /** Вопрос с выбором из черновика автора. Текстовые вопросы относятся к отдельной задаче. */
-    private Question ownChoiceQuestion(Long authorId, Long questionId) {
-        Question question = ownQuestion(authorId, questionId);
+    private Question ownChoiceQuestion(Long authorId, Long expectedSurveyId, Long questionId) {
+        Question question = ownQuestion(authorId, expectedSurveyId, questionId);
         if (question.getType() == QuestionType.TEXT) {
             throw new InvalidQuestionException("У текстового вопроса нет вариантов ответа");
         }
@@ -206,13 +240,20 @@ public class SurveyQuestionService {
 
     /**
      * Вариант из черновика автора, прочитанный после блокировки опроса: опрос берётся по цепочке
-     * вариант, вопрос, опрос, затем сверяется автор.
+     * вариант, вопрос, опрос, затем сверяется автор и принадлежность указанному вопросу.
      */
-    private AnswerOption ownOption(Long authorId, Long optionId) {
+    private AnswerOption ownOption(Long authorId, Long expectedSurveyId, Long expectedQuestionId, Long optionId) {
         Long surveyId = optionId == null ? null : options.findSurveyIdById(optionId).orElse(null);
+        if (expectedSurveyId != null && !Objects.equals(expectedSurveyId, surveyId)) {
+            throw new SurveyContentNotFoundException(OPTION, optionId);
+        }
         lockOwnDraft(authorId, surveyId, OPTION, optionId);
-        return options.findById(optionId)
+        AnswerOption option = options.findById(optionId)
                 .orElseThrow(() -> new SurveyContentNotFoundException(OPTION, optionId));
+        if (expectedQuestionId != null && !Objects.equals(expectedQuestionId, option.getQuestion().getId())) {
+            throw new SurveyContentNotFoundException(OPTION, optionId);
+        }
+        return option;
     }
 
     /** Блокирует черновик автора; если его нет или он чужой, сообщает об отсутствии самого элемента. */
