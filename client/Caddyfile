@@ -1,0 +1,27 @@
+# Caddy внутри образа клиента. HTTPS и домен остаются за внешним Caddy, который проксирует
+# запросы на этот контейнер; здесь только HTTP внутри сети Docker.
+{
+	auto_https off
+	servers {
+		# Без TLS доступен только HTTP/1.1, внешний Caddy обращается к контейнеру по нему.
+		protocols h1
+		# Внешний Caddy стоит в частной сети Docker: его X-Forwarded-For и X-Forwarded-Proto
+		# передаются серверу дальше, а не заменяются адресом прокси и схемой http.
+		trusted_proxies static private_ranges
+	}
+}
+
+:80 {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy {$API_UPSTREAM}
+	}
+
+	# SPA: адрес без файла отдаёт index.html, маршрут выбирает клиентский роутер.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
