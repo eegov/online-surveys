@@ -49,7 +49,8 @@ public class SurveyStatisticsService {
                     where p.survey_id = ? and not p.is_test and a.option_id is not null
                     group by a.option_id
                 )
-                select q.id, q.text, q.type, q.allow_other, o.text as label, coalesce(v.amount, 0) as amount
+                select q.id, q.text, q.type, q.allow_other, o.id as option_id, o.text as label,
+                       coalesce(v.amount, 0) as amount
                 from question q
                 left join answer_option o on o.question_id = q.id
                 left join votes v on v.option_id = o.id
@@ -64,7 +65,8 @@ public class SurveyStatisticsService {
                     }
                     String label = rs.getString("label");
                     if (label != null) {
-                        questions.get(id).distribution().add(label, rs.getLong("amount"));
+                        questions.get(id).distribution().addOption(
+                                rs.getLong("option_id"), label, rs.getLong("amount"));
                     }
                 }, surveyId, surveyId);
         Map<Long, List<String>> text = textAnswers(surveyId);
@@ -99,7 +101,7 @@ public class SurveyStatisticsService {
                 return new TextResult(id, text, type, List.copyOf(answers));
             }
             if (allowOther) {
-                distribution.add("Другое", answers.size());
+                distribution.addOther(answers.size());
             }
             boolean single = type == QuestionType.SINGLE_CHOICE;
             if (single) {

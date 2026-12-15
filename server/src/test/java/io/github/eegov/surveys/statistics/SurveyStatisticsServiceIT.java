@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.github.eegov.surveys.statistics.SurveyResults.ChoiceResult;
 import io.github.eegov.surveys.statistics.SurveyResults.DistributionRow;
 import io.github.eegov.surveys.statistics.SurveyResults.PercentageBase;
+import io.github.eegov.surveys.statistics.SurveyResults.RowKind;
 import io.github.eegov.surveys.statistics.SurveyResults.TextResult;
 import io.github.eegov.surveys.survey.QuestionType;
 import java.math.BigDecimal;
@@ -28,6 +29,10 @@ class SurveyStatisticsServiceIT {
     @ServiceConnection
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine");
 
+    private static final long TEA = 6;
+    private static final long COFFEE = 5;
+    private static final long RICE = 7;
+    private static final long SALAD = 8;
     private static final long OWNER = 1;
     private static final long STRANGER = 2;
     private static final long SURVEY = 10;
@@ -81,7 +86,9 @@ class SurveyStatisticsServiceIT {
         assertThat(results.completedCount()).isZero();
         ChoiceResult single = (ChoiceResult) results.questions().getFirst();
         assertThat(single.distribution()).containsExactly(
-                row("Чай", 0, "0.00"), row("Кофе", 0, "0.00"), row("Другое", 0, "0.00"));
+                row(RowKind.OPTION, TEA, "Чай", 0, "0.00"),
+                row(RowKind.OPTION, COFFEE, "Кофе", 0, "0.00"),
+                row(RowKind.OTHER, null, "Другое", 0, "0.00"));
         assertThat(((ChoiceResult) results.questions().get(1)).otherAnswers()).isEmpty();
         assertThat(((TextResult) results.questions().getLast()).answers()).isEmpty();
     }
@@ -106,19 +113,54 @@ class SurveyStatisticsServiceIT {
         ChoiceResult single = (ChoiceResult) results.questions().getFirst();
         assertThat(single.type()).isEqualTo(QuestionType.SINGLE_CHOICE);
         assertThat(single.percentageBase()).isEqualTo(PercentageBase.SUBMISSIONS);
-        assertThat(single.distribution()).containsExactly(row("Чай", 1, "33.34"), row("Кофе", 0, "0.00"),
-                row("Другое", 1, "33.33"), row("Без ответа", 1, "33.33"));
+        assertThat(single.distribution()).containsExactly(
+                row(RowKind.OPTION, TEA, "Чай", 1, "33.34"),
+                row(RowKind.OPTION, COFFEE, "Кофе", 0, "0.00"),
+                row(RowKind.OTHER, null, "Другое", 1, "33.33"),
+                row(RowKind.SKIPPED, null, "Без ответа", 1, "33.33"));
         assertThat(single.otherAnswers()).containsExactly("Вода");
         ChoiceResult multi = (ChoiceResult) results.questions().get(1);
         assertThat(multi.type()).isEqualTo(QuestionType.MULTIPLE_CHOICE);
         assertThat(multi.percentageBase()).isEqualTo(PercentageBase.ANSWERS);
         assertThat(multi.distribution()).containsExactly(
-                row("Рис", 1, "25.00"), row("Салат", 2, "50.00"), row("Другое", 1, "25.00"));
+                row(RowKind.OPTION, RICE, "Рис", 1, "25.00"),
+                row(RowKind.OPTION, SALAD, "Салат", 2, "50.00"),
+                row(RowKind.OTHER, null, "Другое", 1, "25.00"));
         assertThat(multi.otherAnswers()).containsExactly("Суп");
         assertThat(((TextResult) results.questions().getLast()).answers()).containsExactly("Да", "Да", "Нет");
     }
 
-    private DistributionRow row(String label, long count, String percentage) {
-        return new DistributionRow(label, count, new BigDecimal(percentage));
+    @Test
+    void distinguishesAuthorOptionsFromOtherAndSkipped() {
+        jdbc.update("update answer_option set text = 'Без ответа' where id = 6");
+        jdbc.update("update answer_option set text = 'Другое' where id = 5");
+        jdbc.update("""
+                insert into submission(id, survey_id, respondent_key) values
+                (11, 10, 'first'), (12, 10, 'second'), (13, 10, 'third'), (14, 10, 'skip')
+                """);
+        jdbc.update("""
+                insert into answer(submission_id, question_id, option_id, text_value) values
+                (11, 3, 6, null), (12, 3, 5, null), (13, 3, null, 'Вода')
+                """);
+        ChoiceResult single = (ChoiceResult) service.get(OWNER, SURVEY).orElseThrow().questions().getFirst();
+        assertThat(single.distribution()).containsExactly(
+                row(RowKind.OPTION, TEA, "Без ответа", 1, "25.00"),
+                row(RowKind.OPTION, COFFEE, "Другое", 1, "25.00"),
+                row(RowKind.OTHER, null, "Другое (свой ответ)", 1, "25.00"),
+                row(RowKind.SKIPPED, null, "Без ответа (пропуск)", 1, "25.00"));
+        assertThat(single.otherAnswers()).containsExactly("Вода");
+    }
+
+    @Test
+    void avoidsReusingAnAuthorLabelEvenWhenTheFirstClarificationIsTaken() {
+        jdbc.update("update answer_option set text = 'другое' where id = 6");
+        jdbc.update("update answer_option set text = 'Другое (свой ответ)' where id = 5");
+        ChoiceResult single = (ChoiceResult) service.get(OWNER, SURVEY).orElseThrow().questions().getFirst();
+        assertThat(single.distribution()).extracting(DistributionRow::text)
+                .containsExactly("другое", "Другое (свой ответ)", "Другое (свой ответ 2)");
+    }
+
+    private DistributionRow row(RowKind kind, Long optionId, String label, long count, String percentage) {
+        return new DistributionRow(label, count, new BigDecimal(percentage), kind, optionId);
     }
 }

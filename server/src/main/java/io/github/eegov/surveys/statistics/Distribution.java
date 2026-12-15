@@ -1,6 +1,7 @@
 package io.github.eegov.surveys.statistics;
 
 import io.github.eegov.surveys.statistics.SurveyResults.DistributionRow;
+import io.github.eegov.surveys.statistics.SurveyResults.RowKind;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -15,14 +16,34 @@ final class Distribution {
     private final List<Count> counts = new ArrayList<>();
     private long total;
 
-    void add(String text, long count) {
-        counts.add(new Count(text, count));
+    void addOption(long optionId, String text, long count) {
+        counts.add(new Count(text, count, RowKind.OPTION, optionId));
         total += count;
+    }
+
+    void addOther(long count) {
+        addSummary("Другое", "свой ответ", RowKind.OTHER, count);
+    }
+
+    private void addSummary(String label, String detail, RowKind kind, long count) {
+        String text = label;
+        int suffix = 1;
+        while (hasLabel(text)) {
+            String number = suffix == 1 ? "" : " " + suffix;
+            text = label + " (" + detail + number + ")";
+            suffix++;
+        }
+        counts.add(new Count(text, count, kind, null));
+        total += count;
+    }
+
+    private boolean hasLabel(String text) {
+        return counts.stream().anyMatch(row -> row.text().strip().equalsIgnoreCase(text));
     }
 
     void includeSkipped(long completedCount) {
         if (completedCount > total) {
-            add("Без ответа", completedCount - total);
+            addSummary("Без ответа", "пропуск", RowKind.SKIPPED, completedCount - total);
         }
     }
 
@@ -43,11 +64,13 @@ final class Distribution {
                     .forEach(i -> shares[i]++);
         }
         return IntStream.range(0, counts.size())
-                .mapToObj(i -> new DistributionRow(counts.get(i).text(), counts.get(i).count(),
-                        BigDecimal.valueOf(shares[i], SCALE)))
+                .mapToObj(i -> counts.get(i).row(shares[i]))
                 .toList();
     }
 
-    private record Count(String text, long count) {
+    private record Count(String text, long count, RowKind kind, Long optionId) {
+        DistributionRow row(int share) {
+            return new DistributionRow(text, count, BigDecimal.valueOf(share, SCALE), kind, optionId);
+        }
     }
 }

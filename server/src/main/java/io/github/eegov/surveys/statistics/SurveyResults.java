@@ -27,6 +27,10 @@ public record SurveyResults(String title, long completedCount, List<QuestionResu
         SUBMISSIONS, ANSWERS
     }
 
-    public record DistributionRow(String text, long count, BigDecimal percentage) {
+    public enum RowKind {
+        OPTION, OTHER, SKIPPED
+    }
+
+    public record DistributionRow(String text, long count, BigDecimal percentage, RowKind kind, Long optionId) {
     }
 }
