@@ -64,13 +64,19 @@ public class SurveyQuestionService {
     /** Добавляет вопрос с вариантами в конец опроса. */
     public SurveyQuestion addQuestion(Long authorId, Long surveyId, QuestionType type, String text,
             List<String> optionTexts) {
-        QuestionType validType = choiceType(type);
+        return addQuestion(authorId, surveyId, type, text, optionTexts, false);
+    }
+
+    public SurveyQuestion addQuestion(Long authorId, Long surveyId, QuestionType type, String text,
+            List<String> optionTexts, Boolean allowOther) {
+        validateType(type, optionTexts, allowOther);
         String validText = validQuestionText(text);
-        List<String> validOptions = validOptionTexts(optionTexts);
+        List<String> validOptions = type == QuestionType.TEXT ? List.of() : validOptionTexts(optionTexts);
         Survey survey = ownDraft(authorId, surveyId, LockModeType.PESSIMISTIC_WRITE);
 
         List<Question> existing = questions.findBySurveyIdOrderByPositionAscIdAsc(surveyId);
-        Question question = questions.save(new Question(survey, nextPosition(existing.size()), validType, validText));
+        Question question = questions.save(new Question(survey, nextPosition(existing.size()), type, validText));
+        question.setAllowOther(Boolean.TRUE.equals(allowOther));
         List<AnswerOption> created = new ArrayList<>();
         for (String optionText : validOptions) {
             created.add(options.save(new AnswerOption(question, nextPosition(created.size()), optionText)));
@@ -87,11 +93,39 @@ public class SurveyQuestionService {
     /** Меняет текст и тип вопроса указанного черновика; варианты ответа сохраняются. */
     public SurveyQuestion updateQuestion(Long authorId, Long surveyId, Long questionId, QuestionType type,
             String text) {
-        QuestionType validType = choiceType(type);
-        String validText = validQuestionText(text);
-        Question question = ownChoiceQuestion(authorId, surveyId, questionId);
+        return updateQuestion(authorId, surveyId, questionId, new UpdateQuestionRequest(type, text, null, null));
+    }
 
-        question.setType(validType);
+    public SurveyQuestion updateQuestion(Long authorId, Long surveyId, Long questionId, UpdateQuestionRequest request) {
+        QuestionType type = request.type();
+        List<String> optionTexts = request.options();
+        Boolean allowOther = request.allowOther();
+        validateType(type, optionTexts, allowOther);
+        String validText = validQuestionText(request.text());
+        Question question = ownQuestion(authorId, surveyId, questionId);
+        if (type == QuestionType.TEXT) {
+            if (question.getType() != type) {
+                if (optionTexts == null) {
+                    throw new InvalidQuestionException("Подтвердите удаление вариантов ответа");
+                }
+                options.deleteAll(options.findByQuestionIdOrderByPositionAscIdAsc(questionId));
+                options.flush();
+            }
+            question.setAllowOther(false);
+        } else {
+            if (question.getType() == QuestionType.TEXT) {
+                List<String> values = validOptionTexts(optionTexts);
+                for (int i = 0; i < values.size(); i++) {
+                    options.save(new AnswerOption(question, nextPosition(i), values.get(i)));
+                }
+            } else if (optionTexts != null) {
+                throw new InvalidQuestionException("Изменяйте варианты ответа отдельно");
+            }
+            if (allowOther != null) {
+                question.setAllowOther(allowOther);
+            }
+        }
+        question.setType(type);
         question.setText(validText);
         questions.flush();
         return withOptions(question);
@@ -229,7 +263,7 @@ public class SurveyQuestionService {
                 .orElseThrow(() -> new SurveyContentNotFoundException(QUESTION, questionId));
     }
 
-    /** Вопрос с выбором из черновика автора. Текстовые вопросы относятся к отдельной задаче. */
+    /** Вопрос с выбором из черновика автора. */
     private Question ownChoiceQuestion(Long authorId, Long expectedSurveyId, Long questionId) {
         Question question = ownQuestion(authorId, expectedSurveyId, questionId);
         if (question.getType() == QuestionType.TEXT) {
@@ -314,11 +348,14 @@ public class SurveyQuestionService {
         return count + 1;
     }
 
-    static QuestionType choiceType(QuestionType type) {
-        if (type != QuestionType.SINGLE_CHOICE && type != QuestionType.MULTIPLE_CHOICE) {
-            throw new InvalidQuestionException("Выберите тип вопроса: один вариант или несколько вариантов");
+    private static void validateType(QuestionType type, List<String> optionTexts, Boolean allowOther) {
+        if (type == null) {
+            throw new InvalidQuestionException("Выберите тип вопроса");
         }
-        return type;
+        if (type == QuestionType.TEXT && (Boolean.TRUE.equals(allowOther)
+                || optionTexts != null && !optionTexts.isEmpty())) {
+            throw new InvalidQuestionException("У текстового вопроса нет вариантов ответа");
+        }
     }
 
     static String validQuestionText(String text) {

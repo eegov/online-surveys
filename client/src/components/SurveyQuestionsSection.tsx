@@ -17,10 +17,20 @@ import {
   questionMessage,
   syncSurveyQuestions,
   type QuestionEditorStatus,
+  type EditableQuestion,
   type ServerQuestion,
 } from '../api/questions';
-import { QuestionEditor, type ChoiceQuestion } from './QuestionEditor';
+import { QuestionEditor, type EditorQuestion } from './QuestionEditor';
 import styles from './SurveyQuestionsSection.module.css';
+
+function editorQuestion(question: EditableQuestion): EditorQuestion {
+  const { id, text, type } = question;
+  return type === 'TEXT' ? { id, text, type } : { ...question, type };
+}
+
+function editableQuestion(question: EditorQuestion): EditableQuestion {
+  return question.type === 'TEXT' ? { ...question, options: [], allowOther: false } : question;
+}
 
 interface SurveyQuestionsSectionProps {
   surveyId: string;
@@ -33,7 +43,7 @@ interface SurveyQuestionsSectionProps {
 type ReadyState = {
   surveyId: string;
   status: 'ready';
-  questions: ChoiceQuestion[];
+  questions: EditableQuestion[];
   baseline: ServerQuestion[];
   saving: boolean;
   checkingServer: boolean;
@@ -265,7 +275,7 @@ function useSurveyQuestions(
     [onStatusChange],
   );
 
-  function updateQuestions(next: ChoiceQuestion[]) {
+  function updateQuestions(next: EditableQuestion[]) {
     if (savingRef.current || disabled) return;
     patchReady(setState, surveyId, {
       questions: next,
@@ -306,7 +316,11 @@ function useSurveyQuestions(
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (savingRef.current || disabled || current.status !== 'ready' || current.conflict) return;
-    if (current.questions.some((question) => question.options.length === 0)) {
+    if (
+      current.questions.some(
+        (question) => question.type !== 'TEXT' && question.options.length === 0,
+      )
+    ) {
       patchReady(setState, surveyId, {
         saveError: 'Добавьте хотя бы один вариант ответа.',
         savedNotice: '',
@@ -363,7 +377,7 @@ function ReadyQuestionsForm({
 }: {
   current: ReadyState;
   locked: boolean;
-  updateQuestions: (next: ChoiceQuestion[]) => void;
+  updateQuestions: (next: EditableQuestion[]) => void;
   retryLoad: () => void;
   applyServerPreview: () => void;
   keepLocalCopy: () => void;
@@ -373,8 +387,8 @@ function ReadyQuestionsForm({
     <form onSubmit={save}>
       <fieldset className={styles.fieldset} disabled={locked}>
         <QuestionEditor
-          questions={current.questions}
-          onChange={updateQuestions}
+          questions={current.questions.map(editorQuestion)}
+          onChange={(next) => updateQuestions(next.map(editableQuestion))}
           disabled={locked}
         />
       </fieldset>
