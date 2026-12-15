@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SubmitEvent } from 'react';
+import { useEffect, useRef, useState, type RefObject, type SubmitEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { SessionExpiredError } from '../api/auth';
 import {
@@ -11,59 +11,94 @@ import {
 } from '../api/drafts';
 import styles from './DraftForm.module.css';
 
+export interface DraftFormStatus {
+  dirty: boolean;
+  busy: boolean;
+}
+
 interface Props {
   userId: number | string;
   draft?: Draft;
   onExpired: () => void;
+  stayOnSave?: boolean;
+  blockActions?: boolean;
+  onSaved?: (draft: Draft) => void;
+  onBusyChange?: (busy: boolean) => void;
+  onStatusChange?: (status: DraftFormStatus) => void;
 }
 
-function useDraftAction({ draft, userId, onExpired }: Props) {
+const failureFallbacks: Record<'saving' | 'deleting', string> = {
+  saving: 'Не удалось подтвердить сохранение. Проверьте список опросов перед повторной отправкой.',
+  deleting: 'Не удалось подтвердить удаление. Проверьте список опросов.',
+};
+
+function useDraftAction({
+  userId,
+  draft,
+  onExpired,
+  stayOnSave,
+  blockActions,
+  onSaved,
+  onBusyChange,
+}: Props) {
   const navigate = useNavigate();
   const active = useRef<AbortController | null>(null);
   const [pending, setPending] = useState<'saving' | 'deleting' | null>(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
-  useEffect(() => () => active.current?.abort(), []);
+  useEffect(
+    () => () => {
+      active.current?.abort();
+      onBusyChange?.(false);
+    },
+    [onBusyChange],
+  );
+
+  function setBusy(next: 'saving' | 'deleting' | null) {
+    setPending(next);
+    onBusyChange?.(next !== null);
+  }
 
   async function run(
     kind: 'saving' | 'deleting',
-    action: (signal: AbortSignal) => Promise<string>,
+    action: (signal: AbortSignal) => Promise<string | null>,
   ) {
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;
     setError('');
-    setPending(kind);
+    setNotice('');
+    setBusy(kind);
     try {
       const target = await action(signal);
-      if (!signal.aborted) await navigate(target, { replace: true });
+      if (signal.aborted) return;
+      if (target) await navigate(target, { replace: true });
+      else setNotice('Название и описание сохранены. Сохраните вопросы перед выходом.');
     } catch (reason) {
       if (signal.aborted) return;
-      if (reason instanceof SessionExpiredError) {
-        onExpired();
-        return;
-      }
-      const fallback =
-        kind === 'saving'
-          ? 'Не удалось подтвердить сохранение. Проверьте список опросов перед повторной отправкой.'
-          : 'Не удалось подтвердить удаление. Проверьте список опросов.';
-      setError(draftMessage(reason, fallback));
+      if (reason instanceof SessionExpiredError) onExpired();
+      else setError(draftMessage(reason, failureFallbacks[kind]));
     } finally {
       active.current = null;
-      if (!signal.aborted) setPending(null);
+      if (!signal.aborted) setBusy(null);
     }
   }
 
   function save(fields: DraftFields) {
+    if (blockActions) return;
     void run('saving', async (signal) => {
       const saved = await saveDraft(draft?.id, fields, userId, signal);
-      return draft ? '/surveys' : '/surveys/' + saved.id + '/edit';
+      if (!draft) return '/surveys/' + saved.id + '/edit';
+      onSaved?.(saved);
+      return stayOnSave ? null : '/surveys';
     });
   }
 
   function remove() {
     if (
+      blockActions ||
       !draft ||
       !window.confirm('Удалить опрос «' + draft.title + '»? Это действие нельзя отменить.')
     )
@@ -74,26 +109,29 @@ function useDraftAction({ draft, userId, onExpired }: Props) {
     });
   }
 
-  return { save, remove, pending, error };
+  return { save, remove, pending, error, notice, clearNotice: () => setNotice('') };
 }
 
 function DraftActions({
   editing,
   pending,
+  blocked,
   remove,
 }: {
   editing: boolean;
   pending: 'saving' | 'deleting' | null;
+  blocked: boolean;
   remove: () => void;
 }) {
+  const disabled = !!pending || blocked;
   return (
     <div className={styles.actions}>
-      <button type="submit" disabled={!!pending}>
+      <button type="submit" disabled={disabled}>
         {pending === 'saving' ? 'Сохраняем…' : editing ? 'Сохранить изменения' : 'Создать черновик'}
       </button>
       {!pending && <Link to="/surveys">К списку опросов</Link>}
       {editing && (
-        <button className={styles.remove} type="button" disabled={!!pending} onClick={remove}>
+        <button className={styles.remove} type="button" disabled={disabled} onClick={remove}>
           {pending === 'deleting' ? 'Удаляем…' : 'Удалить опрос'}
         </button>
       )}
@@ -101,28 +139,41 @@ function DraftActions({
   );
 }
 
-export function DraftForm({ draft, userId, onExpired }: Props) {
-  const { save, remove, pending, error } = useDraftAction({ draft, userId, onExpired });
-  const titleInput = useRef<HTMLInputElement>(null);
-  const [validation, setValidation] = useState('');
-
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (pending) return;
-    const data = new FormData(event.currentTarget);
-    const title = String(data.get('title')).trim();
-    if (!title || Array.from(title).length > titleLimit) {
-      setValidation(!title ? 'Укажите название опроса.' : 'Сократите название до 200 символов.');
-      titleInput.current?.focus();
-      return;
-    }
-    setValidation('');
-    const description = String(data.get('description'));
-    save({ title, description: description || null });
-  }
-
+function DraftFeedback({ error, notice }: { error: string; notice: string }) {
   return (
-    <form className={styles.form} onSubmit={submit} aria-busy={!!pending} noValidate>
+    <>
+      {error && (
+        <p role="alert" className="status-down">
+          {error}
+        </p>
+      )}
+      {notice && <p role="status">{notice}</p>}
+    </>
+  );
+}
+
+function isDraftDirty(draft: Draft | undefined, title: string, description: string): boolean {
+  if (!draft) return title.trim().length > 0 || description.trim().length > 0;
+  return title.trim() !== draft.title || (description || null) !== draft.description;
+}
+
+function DraftFieldsInputs({
+  draft,
+  titleInput,
+  validation,
+  locked,
+  onTitleChange,
+  onDescriptionChange,
+}: {
+  draft?: Draft;
+  titleInput: RefObject<HTMLInputElement | null>;
+  validation: string;
+  locked: boolean;
+  onTitleChange: (value: string) => void;
+  onDescriptionChange: (value: string) => void;
+}) {
+  return (
+    <>
       <label htmlFor="title">Название опроса</label>
       <input
         id="title"
@@ -132,8 +183,8 @@ export function DraftForm({ draft, userId, onExpired }: Props) {
         defaultValue={draft?.title}
         aria-invalid={!!validation}
         aria-describedby={validation ? 'limit title-error' : 'limit'}
-        readOnly={!!pending}
-        onChange={() => setValidation('')}
+        readOnly={locked}
+        onChange={(event) => onTitleChange(event.target.value)}
       />
       <span id="limit">До {titleLimit} символов</span>
       {validation && (
@@ -147,16 +198,86 @@ export function DraftForm({ draft, userId, onExpired }: Props) {
         name="description"
         rows={5}
         defaultValue={draft?.description ?? ''}
-        readOnly={!!pending}
+        readOnly={locked}
         aria-describedby="optional"
+        onChange={(event) => onDescriptionChange(event.target.value)}
       />
       <span id="optional">Необязательно</span>
-      {error && (
-        <p role="alert" className="status-down">
-          {error}
-        </p>
-      )}
-      <DraftActions editing={!!draft} pending={pending} remove={remove} />
+    </>
+  );
+}
+
+function validateTitle(title: string): string {
+  if (!title) return 'Укажите название опроса.';
+  return Array.from(title).length > titleLimit ? 'Сократите название до 200 символов.' : '';
+}
+
+function useDraftStatusReporter(
+  draft: Draft | undefined,
+  titleValue: string,
+  descriptionValue: string,
+  busy: boolean,
+  onStatusChange?: (status: DraftFormStatus) => void,
+) {
+  const dirty = isDraftDirty(draft, titleValue, descriptionValue);
+  useEffect(() => {
+    onStatusChange?.({ dirty, busy });
+  }, [dirty, busy, onStatusChange]);
+  useEffect(() => () => onStatusChange?.({ dirty: false, busy: false }), [onStatusChange]);
+}
+
+export function DraftForm(props: Props) {
+  const { draft, onStatusChange } = props;
+  const blockActions = Boolean(props.blockActions);
+  const { save, remove, pending, error, notice, clearNotice } = useDraftAction(props);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const [validation, setValidation] = useState('');
+  const [titleValue, setTitleValue] = useState(draft?.title ?? '');
+  const [descriptionValue, setDescriptionValue] = useState(draft?.description ?? '');
+
+  const busy = pending !== null;
+  useDraftStatusReporter(draft, titleValue, descriptionValue, busy, onStatusChange);
+
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || blockActions) return;
+    const data = new FormData(event.currentTarget);
+    const title = String(data.get('title')).trim();
+    const message = validateTitle(title);
+    if (message) {
+      setValidation(message);
+      titleInput.current?.focus();
+      return;
+    }
+    setValidation('');
+    const description = String(data.get('description'));
+    save({ title, description: description || null });
+  }
+
+  return (
+    <form className={styles.form} onSubmit={submit} aria-busy={busy} noValidate>
+      <DraftFieldsInputs
+        draft={draft}
+        titleInput={titleInput}
+        validation={validation}
+        locked={busy}
+        onTitleChange={(value) => {
+          setTitleValue(value);
+          setValidation('');
+          clearNotice();
+        }}
+        onDescriptionChange={(value) => {
+          setDescriptionValue(value);
+          clearNotice();
+        }}
+      />
+      <DraftFeedback error={error} notice={notice} />
+      <DraftActions
+        editing={Boolean(draft)}
+        pending={pending}
+        blocked={blockActions}
+        remove={remove}
+      />
     </form>
   );
 }
