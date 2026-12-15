@@ -865,4 +865,37 @@ describe('регрессии reviewer-d15-006: сохранность остат
     expect(await screen.findByDisplayValue('Второй Q2')).toBeVisible();
     expect(screen.queryByDisplayValue('Остаток Q3')).not.toBeInTheDocument();
   });
+
+  it('после неудачного обновления не заменяет ввод предыдущим снимком', async () => {
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse([seriesQ1]))
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockResolvedValueOnce(jsonResponse([seriesQ2]));
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByRole('button', { name: 'Добавить вопрос' });
+    addAndFillQuestion(1, 'Мой ввод', 'А', 'Б');
+    const save = screen.getByRole('button', { name: 'Сохранить вопросы' });
+    fireEvent.click(save);
+    const reload = await screen.findByRole('button', { name: 'Загрузить с сервера' });
+    fireEvent.click(reload);
+    expect(await screen.findByText(seriesQ1.text)).toBeVisible();
+    fireEvent.click(reload);
+    await screen.findByText(/Не удалось загрузить актуальный список/);
+    const accept = { name: 'Принять версию с сервера' };
+    expect(screen.queryByRole('button', accept)).not.toBeInTheDocument();
+    expect(screen.queryByText(seriesQ1.text)).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue('Мой ввод')).toBeVisible();
+    expect(save).toBeDisabled();
+    fireEvent.click(reload);
+    fireEvent.click(await screen.findByRole('button', accept));
+    expect(screen.getByDisplayValue(seriesQ2.text)).toBeVisible();
+    expect(screen.queryByDisplayValue('Мой ввод')).not.toBeInTheDocument();
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
 });

@@ -151,7 +151,12 @@ async function fetchServerPreview({
   controllerRef,
 }: Omit<SaveDeps, 'current'>) {
   savingRef.current = true;
-  patchReady(setState, surveyId, { checkingServer: true, saveError: '', savedNotice: '' });
+  patchReady(setState, surveyId, {
+    checkingServer: true,
+    serverPreview: null,
+    saveError: '',
+    savedNotice: '',
+  });
   const controller = new AbortController();
   controllerRef.current = controller;
 
