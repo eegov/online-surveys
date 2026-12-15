@@ -759,4 +759,23 @@ describe('стык с #24: одна проверка сессии на возв�
     expect(meCalls()).toBe(before + 1);
     expect(screen.getByRole('link', { name: 'Мои опросы' })).toBeVisible();
   });
+
+  it('после перехода от публикации к списку focus тоже вызывает один /me', async () => {
+    const fetchMock = routeFetch({
+      'GET /api/auth/me': () => jsonResponse(authorA),
+      'GET /api/surveys': () => jsonResponse([]),
+      [`GET ${baseUrl}/publication`]: () => jsonResponse(published),
+    });
+    const meCalls = () => fetchMock.mock.calls.filter(([url]) => url === '/api/auth/me');
+    renderApp();
+    expect(await screen.findByDisplayValue(link)).toBeVisible();
+    fireEvent.click(screen.getByRole('link', { name: 'К списку опросов' }));
+    expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeVisible();
+    const before = meCalls().length;
+
+    fireEvent.focus(window);
+    expect(await screen.findByText(authorA.email)).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(meCalls()).toHaveLength(before + 1);
+  });
 });

@@ -19,7 +19,9 @@ function useTabReturn(active: boolean, onVisible: () => void, onHidden: () => vo
     if (!active) return;
     const onReturn = () => {
       if (document.visibilityState === 'hidden') onHidden();
-      else onVisible();
+      // После всех обработчиков этого события: если страница (список #24) уже начала
+      // полную проверку, фоновая её не дублирует независимо от порядка подписок.
+      else queueMicrotask(onVisible);
     };
     window.addEventListener('focus', onReturn);
     document.addEventListener('visibilitychange', onReturn);
@@ -68,7 +70,8 @@ export function useSession() {
   const checkSession = useCallback(() => {
     recheckRef.current?.abort();
     recheckRef.current = null;
-    // Ставим синхронно: список из #24 вызывает checkSession в том же событии focus.
+    // Ставим синхронно: список из #24 вызывает checkSession в том же событии focus,
+    // а фоновая перепроверка проверяет флаг в микрозадаче после всех обработчиков.
     fullCheckRef.current = true;
     setSession({ kind: 'checking' });
   }, []);
