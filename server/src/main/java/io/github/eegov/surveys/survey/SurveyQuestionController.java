@@ -40,13 +40,13 @@ public class SurveyQuestionController {
     public SurveyQuestion addQuestion(@AuthenticationPrincipal AuthUser user, @PathVariable Long surveyId,
             @RequestBody CreateQuestionRequest request) {
         return questionService.addQuestion(user.getId(), surveyId,
-                request.type(), request.text(), request.options());
+                request.type(), request.text(), request.options(), request.allowOther());
     }
 
     @PatchMapping("/{questionId}")
     public SurveyQuestion updateQuestion(@AuthenticationPrincipal AuthUser user, @PathVariable Long surveyId,
             @PathVariable Long questionId, @RequestBody UpdateQuestionRequest request) {
-        return questionService.updateQuestion(user.getId(), surveyId, questionId, request.type(), request.text());
+        return questionService.updateQuestion(user.getId(), surveyId, questionId, request);
     }
 
     @DeleteMapping("/{questionId}")

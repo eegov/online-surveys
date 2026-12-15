@@ -1,6 +1,14 @@
-import type { AnswerOption, ChoiceQuestion } from '../components/QuestionEditor';
+import type { AnswerOption } from '../components/QuestionEditor';
 
-export type QuestionType = 'SINGLE_CHOICE' | 'MULTIPLE_CHOICE';
+export type QuestionType = 'SINGLE_CHOICE' | 'MULTIPLE_CHOICE' | 'TEXT';
+
+export interface EditableQuestion {
+  id: number | string;
+  type: QuestionType;
+  text: string;
+  allowOther: boolean;
+  options: readonly AnswerOption[];
+}
 
 export interface ServerOption {
   id: number;
@@ -12,6 +20,7 @@ export interface ServerQuestion {
   type: QuestionType;
   text: string;
   options: ServerOption[];
+  allowOther: boolean;
 }
 
 export interface QuestionEditorStatus {
@@ -98,18 +107,28 @@ function parseOption(raw: unknown): ServerOption {
   return { id, text };
 }
 
+function isQuestionType(type: unknown): type is QuestionType {
+  return type === 'SINGLE_CHOICE' || type === 'MULTIPLE_CHOICE' || type === 'TEXT';
+}
+
+function parseOptions(type: QuestionType, allowOther: boolean, options: unknown) {
+  if (!Array.isArray(options) || (type === 'TEXT' && (allowOther || options.length !== 0)))
+    throw new QuestionApiError('Некорректные варианты ответа.');
+  return options.map(parseOption);
+}
+
 function parseQuestion(raw: unknown): ServerQuestion {
   if (!raw || typeof raw !== 'object') throw new QuestionApiError('Некорректный ответ сервера.');
-  const { id, type, text, options } = raw as Record<string, unknown>;
+  const { id, type, text, options, allowOther = false } = raw as Record<string, unknown>;
   if (
     !isSafePositiveId(id) ||
-    (type !== 'SINGLE_CHOICE' && type !== 'MULTIPLE_CHOICE') ||
-    typeof text !== 'string' ||
-    !Array.isArray(options)
+    !isQuestionType(type) ||
+    typeof allowOther !== 'boolean' ||
+    typeof text !== 'string'
   ) {
     throw new QuestionApiError('Некорректный ответ сервера.');
   }
-  return { id, type, text, options: options.map(parseOption) };
+  return { id, type, text, allowOther, options: parseOptions(type, allowOther, options) };
 }
 
 function parseQuestionList(raw: unknown): ServerQuestion[] {
@@ -206,9 +225,10 @@ export async function loadQuestions(
   return parseQuestionList(await response.json().catch(() => null));
 }
 
-function cloneChoice(question: ChoiceQuestion): ChoiceQuestion {
+function cloneChoice(question: EditableQuestion): EditableQuestion {
   return {
     id: question.id,
+    allowOther: question.allowOther,
     type: question.type,
     text: question.text,
     options: question.options.map((option): AnswerOption => ({ id: option.id, text: option.text })),
@@ -218,6 +238,7 @@ function cloneChoice(question: ChoiceQuestion): ChoiceQuestion {
 function cloneServer(question: ServerQuestion): ServerQuestion {
   return {
     id: question.id,
+    allowOther: question.allowOther,
     type: question.type,
     text: question.text,
     options: question.options.map((option) => ({ id: option.id, text: option.text })),
@@ -232,7 +253,13 @@ function sameIdOrder(
 }
 
 function sameServerQuestion(left: ServerQuestion, right: ServerQuestion): boolean {
-  if (left.id !== right.id || left.type !== right.type || left.text !== right.text) return false;
+  if (
+    left.id !== right.id ||
+    left.type !== right.type ||
+    left.allowOther !== right.allowOther ||
+    left.text !== right.text
+  )
+    return false;
   if (left.options.length !== right.options.length) return false;
   return left.options.every(
     (opt, idx) => opt.id === right.options[idx].id && opt.text === right.options[idx].text,
@@ -254,14 +281,22 @@ function optionChanged(option: AnswerOption, base: ServerQuestion): boolean {
   return !saved || stripJava(option.text) !== saved.text;
 }
 
-function questionDiffers(question: ChoiceQuestion, base: ServerQuestion): boolean {
-  if (question.type !== base.type || stripJava(question.text) !== base.text) return true;
+function metadataChanged(question: EditableQuestion, base: ServerQuestion) {
+  return (
+    question.type !== base.type ||
+    question.allowOther !== base.allowOther ||
+    stripJava(question.text) !== base.text
+  );
+}
+
+function questionDiffers(question: EditableQuestion, base: ServerQuestion): boolean {
+  if (metadataChanged(question, base)) return true;
   if (!sameIdOrder(question.options, base.options)) return true;
   return question.options.some((option) => optionChanged(option, base));
 }
 
 export function hasQuestionChanges(
-  desired: readonly ChoiceQuestion[],
+  desired: readonly EditableQuestion[],
   baseline: readonly ServerQuestion[],
 ): boolean {
   if (!sameIdOrder(desired, baseline)) return true;
@@ -272,7 +307,7 @@ interface SyncContext {
   surveyId: string;
   token: string;
   signal: AbortSignal;
-  questions: ChoiceQuestion[];
+  questions: EditableQuestion[];
   baseline: ServerQuestion[];
   explicitDeletedQuestions: Set<number>;
   explicitDeletedOptions: Map<number, Set<number>>;
@@ -303,7 +338,7 @@ function isOrderChangedFromBase(
 }
 
 function buildAuthorIntents(
-  desired: readonly ChoiceQuestion[],
+  desired: readonly EditableQuestion[],
   initialBaseline: readonly ServerQuestion[],
 ) {
   const desiredQIds = new Set(desired.map((q) => q.id));
@@ -387,6 +422,7 @@ function assertAddedSingleOption(currentBase: ServerQuestion, saved: ServerQuest
   const sameExisting =
     saved.id === currentBase.id &&
     saved.type === currentBase.type &&
+    saved.allowOther === currentBase.allowOther &&
     saved.text === currentBase.text &&
     kept.length === currentBase.options.length &&
     kept.every(
@@ -479,7 +515,7 @@ async function addNewOptions(
 
 async function updateChangedOptions(
   ctx: SyncContext,
-  question: ChoiceQuestion,
+  question: EditableQuestion,
   qUrl: string,
   base: ServerQuestion,
 ): Promise<ServerQuestion> {
@@ -557,7 +593,7 @@ async function deleteRemovedOptions(
 
 async function reorderQuestionOptions(
   ctx: SyncContext,
-  question: ChoiceQuestion,
+  question: EditableQuestion,
   qUrl: string,
   base: ServerQuestion,
 ) {
@@ -603,6 +639,40 @@ async function syncQuestionOptions(ctx: SyncContext, qIndex: number, base: Serve
   await reorderQuestionOptions(ctx, question, qUrl, currentBase);
 }
 
+async function convertTextQuestion(ctx: SyncContext, index: number, base: ServerQuestion) {
+  const question = ctx.questions[index];
+  const options = question.options.map((option) => option.text);
+  const matches = (saved: ServerQuestion) =>
+    !metadataChanged(question, saved) &&
+    saved.id === base.id &&
+    saved.options.length === options.length &&
+    saved.options.every((option, i) => option.text === stripJava(options[i]));
+  try {
+    const saved = await sendAndParse(
+      `/api/surveys/${ctx.surveyId}/questions/${base.id}`,
+      'PATCH',
+      ctx.token,
+      200,
+      ctx.signal,
+      parseQuestion,
+      { type: question.type, text: question.text, allowOther: question.allowOther, options },
+    );
+    if (!matches(saved)) throw new QuestionApiError(CONFLICT_DRIFT_MESSAGE, { conflict: true });
+    replaceBaselineQuestion(ctx.baseline, saved);
+    ctx.questions[index] = cloneChoice(saved);
+    ctx.checkpoint();
+  } catch (error: unknown) {
+    await handleUncertainMutation(ctx, error, (rows) => {
+      const converted = rows.find((row) => row.id === base.id);
+      if (!converted || !matches(converted)) return null;
+      const expected = mapQuestionInList(ctx.baseline, base.id, () => converted);
+      if (!sameServerState(rows, expected)) return null;
+      ctx.questions[index] = cloneChoice(converted);
+      return rows;
+    });
+  }
+}
+
 async function syncExistingQuestions(ctx: SyncContext) {
   for (let i = 0; i < ctx.questions.length; i++) {
     const question = ctx.questions[i];
@@ -610,9 +680,14 @@ async function syncExistingQuestions(ctx: SyncContext) {
     let base = ctx.baseline.find((item) => item.id === question.id);
     if (!base) throw new QuestionApiError(CONFLICT_DRIFT_MESSAGE, { conflict: true });
 
-    if (question.type !== base.type || stripJava(question.text) !== base.text) {
+    if ((question.type === 'TEXT') !== (base.type === 'TEXT')) {
+      await convertTextQuestion(ctx, i, base);
+      continue;
+    }
+    if (metadataChanged(question, base)) {
       const expectedQuestion: ServerQuestion = {
         ...base,
+        allowOther: question.allowOther,
         type: question.type,
         text: stripJava(question.text),
       };
@@ -624,7 +699,11 @@ async function syncExistingQuestions(ctx: SyncContext) {
           200,
           ctx.signal,
           parseQuestion,
-          { type: question.type, text: question.text },
+          {
+            type: question.type,
+            text: question.text,
+            allowOther: question.allowOther !== base.allowOther ? question.allowOther : undefined,
+          },
         );
         assertExpectedQuestion(expectedQuestion, base);
         replaceBaselineQuestion(ctx.baseline, base);
@@ -651,13 +730,18 @@ async function createNewQuestions(ctx: SyncContext) {
       saved = await sendAndParse(baseUrl, 'POST', ctx.token, 201, ctx.signal, parseQuestion, {
         type: question.type,
         text: question.text,
+        allowOther: question.allowOther || undefined,
         options: question.options.map((option) => option.text),
       });
     } catch (error: unknown) {
       await handleUncertainPost(ctx, error);
       throw error;
     }
-    if (saved.options.length !== question.options.length) {
+    if (
+      saved.options.length !== question.options.length ||
+      saved.allowOther !== question.allowOther ||
+      saved.type !== question.type
+    ) {
       throw new QuestionApiError('Некорректный ответ сервера.');
     }
     ctx.questions[i] = {
@@ -720,9 +804,9 @@ async function reorderSurveyQuestions(ctx: SyncContext) {
 
 export async function syncSurveyQuestions(
   surveyId: string,
-  desired: readonly ChoiceQuestion[],
+  desired: readonly EditableQuestion[],
   initialBaseline: readonly ServerQuestion[],
-  onCheckpoint: (nextQuestions: ChoiceQuestion[], nextBaseline: ServerQuestion[]) => void,
+  onCheckpoint: (nextQuestions: EditableQuestion[], nextBaseline: ServerQuestion[]) => void,
   signal: AbortSignal,
 ): Promise<{ questions: ServerQuestion[]; changed: boolean }> {
   if (!validSurveyId(surveyId)) throw new QuestionApiError('Опрос не найден.');
