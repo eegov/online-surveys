@@ -1,6 +1,8 @@
 import {
+  useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type Dispatch,
@@ -22,6 +24,13 @@ import {
 } from '../api/publication';
 import styles from './SurveyPublicationSection.module.css';
 
+export interface PublicationGuard {
+  published: boolean;
+  unconfirmed: boolean;
+}
+
+const openGuard: PublicationGuard = { published: false, unconfirmed: false };
+
 interface SurveyPublicationSectionProps {
   surveyId: string;
   onExpired: () => void;
@@ -29,6 +38,7 @@ interface SurveyPublicationSectionProps {
   disabled?: boolean;
   publishBlockedReason?: string;
   onPublicationChange?: (publication: SurveyPublication | null) => void;
+  onGuardChange?: (guard: PublicationGuard) => void;
   onBusyChange?: (busy: boolean) => void;
 }
 
@@ -105,7 +115,9 @@ function applyReconciledState(
   error: PublicationApiError,
   fresh: SurveyPublication,
   setState: Dispatch<SetStateAction<SectionState>>,
+  noteStatus: (publication: SurveyPublication) => void,
 ) {
+  noteStatus(fresh);
   if (error.uncertain && fresh.status === expectedStatusFor(action)) {
     patchReady(setState, surveyId, {
       publication: fresh,
@@ -127,6 +139,8 @@ interface ActionDeps {
   onExpired: () => void;
   onAccessLost?: () => void;
   onBusyChange?: (busy: boolean) => void;
+  noteStatus: (publication: SurveyPublication) => void;
+  markUnconfirmed: () => void;
   setState: Dispatch<SetStateAction<SectionState>>;
   busyRef: MutableRefObject<boolean>;
   controllerRef: MutableRefObject<AbortController | null>;
@@ -149,7 +163,9 @@ async function reconcileAfterFailure(deps: ActionDeps, error: unknown, signal: A
   }
   try {
     const fresh = await loadPublication(surveyId, signal);
-    if (!signal.aborted) applyReconciledState(surveyId, action, error, fresh, setState);
+    if (!signal.aborted) {
+      applyReconciledState(surveyId, action, error, fresh, setState, deps.noteStatus);
+    }
   } catch (reloadError: unknown) {
     if (signal.aborted) return;
     if (isPublicationSessionExpired(reloadError)) {
@@ -160,6 +176,7 @@ async function reconcileAfterFailure(deps: ActionDeps, error: unknown, signal: A
       clearOnAccessLost(surveyId, reloadError, setState, onAccessLost);
       return;
     }
+    deps.markUnconfirmed();
     patchReady(setState, surveyId, {
       busy: false,
       error:
@@ -180,6 +197,7 @@ async function executeAction(deps: ActionDeps) {
   try {
     const updated = await runPublicationAction(surveyId, action, controller.signal);
     if (controller.signal.aborted) return;
+    deps.noteStatus(updated);
     patchReady(setState, surveyId, {
       publication: updated,
       busy: false,
@@ -206,6 +224,7 @@ interface CallbackRefs {
   onExpired: () => void;
   onAccessLost?: () => void;
   onBusyChange?: (busy: boolean) => void;
+  noteStatus: (publication: SurveyPublication) => void;
 }
 
 interface LoadDeps {
@@ -237,6 +256,7 @@ function useLoadPublication({
     loadPublication(surveyId, controller.signal)
       .then((publication) => {
         if (!active || controller.signal.aborted) return;
+        callbacksRef.current.noteStatus(publication);
         setState({ surveyId, status: 'ready', publication, busy: false, error: '', notice: '' });
       })
       .catch((error: unknown) => {
@@ -250,9 +270,7 @@ function useLoadPublication({
           status: 'error',
           message: publicationMessage(error, 'Не удалось загрузить состояние публикации.'),
         });
-        if (reloadCount > 0 && isPublicationAccessLost(error)) {
-          callbacksRef.current.onAccessLost?.();
-        }
+        if (isPublicationAccessLost(error)) callbacksRef.current.onAccessLost?.();
       });
 
     return () => {
@@ -266,6 +284,23 @@ function useLoadPublication({
   }, [surveyId, reloadCount, callbacksRef, setState, busyRef, controllerRef]);
 }
 
+function usePublicationGuard() {
+  const [lock, setLock] = useState<PublicationGuard>(openGuard);
+  const noteStatus = useCallback(
+    (confirmed: SurveyPublication) =>
+      setLock((prev) => ({
+        published: prev.published || confirmed.status !== 'DRAFT',
+        unconfirmed: false,
+      })),
+    [],
+  );
+  const markUnconfirmed = useCallback(
+    () => setLock((prev) => ({ ...prev, unconfirmed: true })),
+    [],
+  );
+  return { lock, noteStatus, markUnconfirmed };
+}
+
 function usePublication(props: SurveyPublicationSectionProps) {
   const {
     surveyId,
@@ -274,15 +309,17 @@ function usePublication(props: SurveyPublicationSectionProps) {
     disabled = false,
     publishBlockedReason,
     onPublicationChange,
+    onGuardChange,
     onBusyChange,
   } = props;
   const [state, setState] = useState<SectionState>({ surveyId, status: 'loading' });
+  const { lock, noteStatus, markUnconfirmed } = usePublicationGuard();
   const [reloadCount, setReloadCount] = useState(0);
   const busyRef = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
-  const callbacksRef = useRef<CallbackRefs>({ onExpired, onAccessLost, onBusyChange });
+  const callbacksRef = useRef<CallbackRefs>({ onExpired, onAccessLost, onBusyChange, noteStatus });
   useEffect(() => {
-    callbacksRef.current = { onExpired, onAccessLost, onBusyChange };
+    callbacksRef.current = { onExpired, onAccessLost, onBusyChange, noteStatus };
   });
 
   useLoadPublication({
@@ -304,6 +341,10 @@ function usePublication(props: SurveyPublicationSectionProps) {
 
   useEffect(() => () => onPublicationChange?.(null), [onPublicationChange]);
 
+  useLayoutEffect(() => {
+    onGuardChange?.(lock);
+  }, [lock, onGuardChange]);
+
   function refresh() {
     if (busyRef.current || disabled) return;
     setState({ surveyId, status: 'loading' });
@@ -311,7 +352,7 @@ function usePublication(props: SurveyPublicationSectionProps) {
   }
 
   function trigger(action: PublicationAction) {
-    if (busyRef.current || disabled || current.status !== 'ready') return;
+    if (busyRef.current || disabled || lock.unconfirmed || current.status !== 'ready') return;
     if (action === 'publish' && publishBlockedReason) return;
     void executeAction({
       surveyId,
@@ -319,6 +360,8 @@ function usePublication(props: SurveyPublicationSectionProps) {
       onExpired,
       onAccessLost,
       onBusyChange,
+      noteStatus,
+      markUnconfirmed,
       setState,
       busyRef,
       controllerRef,
@@ -338,7 +381,7 @@ function usePublication(props: SurveyPublicationSectionProps) {
     }
   }
 
-  return { current, refresh, trigger, copyLink };
+  return { current, lock, refresh, trigger, copyLink };
 }
 
 function PublicationLink({
@@ -386,9 +429,22 @@ function PublicationFeedback({ error, notice }: { error: string; notice: string 
   );
 }
 
+function hintFor(
+  publication: SurveyPublication,
+  publishBlockedReason: string | undefined,
+  unconfirmed: boolean,
+): string | undefined {
+  if (unconfirmed) {
+    return 'Статус не подтверждён. Обновите состояние, чтобы продолжить.';
+  }
+  if (publication.status === 'DRAFT' && publishBlockedReason) return publishBlockedReason;
+  return primaryActionConfig[publication.status].hint;
+}
+
 function PublicationControls({
   ready,
   disabled,
+  unconfirmed,
   publishBlockedReason,
   refresh,
   trigger,
@@ -396,6 +452,7 @@ function PublicationControls({
 }: {
   ready: ReadyState;
   disabled: boolean;
+  unconfirmed: boolean;
   publishBlockedReason?: string;
   refresh: () => void;
   trigger: (action: PublicationAction) => void;
@@ -405,7 +462,7 @@ function PublicationControls({
   const fullUrl = publication.publicPath ? buildRespondentUrl(publication.publicPath) : null;
   const primary = primaryActionConfig[publication.status];
   const publishBlocked = publication.status === 'DRAFT' && Boolean(publishBlockedReason);
-  const hintText = publishBlocked ? publishBlockedReason : primary.hint;
+  const hintText = hintFor(publication, publishBlockedReason, unconfirmed);
   const locked = busy || disabled;
 
   return (
@@ -422,7 +479,7 @@ function PublicationControls({
         <button
           type="button"
           className={styles.primary}
-          disabled={locked || publishBlocked}
+          disabled={locked || publishBlocked || unconfirmed}
           onClick={() => trigger(primary.action)}
         >
           {busy ? primary.pending : primary.label}
@@ -437,9 +494,13 @@ function PublicationControls({
 }
 
 export function SurveyPublicationSection(props: SurveyPublicationSectionProps) {
+  return <PublicationPanel key={props.surveyId} {...props} />;
+}
+
+function PublicationPanel(props: SurveyPublicationSectionProps) {
   const { disabled = false, publishBlockedReason } = props;
   const headingId = useId();
-  const { current, refresh, trigger, copyLink } = usePublication(props);
+  const { current, lock, refresh, trigger, copyLink } = usePublication(props);
 
   return (
     <section className={styles.section} aria-labelledby={headingId}>
@@ -468,6 +529,7 @@ export function SurveyPublicationSection(props: SurveyPublicationSectionProps) {
         <PublicationControls
           ready={current}
           disabled={disabled}
+          unconfirmed={lock.unconfirmed}
           publishBlockedReason={publishBlockedReason}
           refresh={refresh}
           trigger={trigger}

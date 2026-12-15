@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Link, useParams } from 'react-router';
 import { SurveyPublicationSection } from '../components/SurveyPublicationSection';
 import styles from './SurveyPublicationPage.module.css';
@@ -9,6 +10,7 @@ interface SurveyPublicationPageProps {
 
 export function SurveyPublicationPage({ onExpired, onAccessLost }: SurveyPublicationPageProps) {
   const { id } = useParams();
+  const loadedId = useRef<string | undefined>(undefined);
 
   return (
     <section className={styles.page}>
@@ -18,7 +20,13 @@ export function SurveyPublicationPage({ onExpired, onAccessLost }: SurveyPublica
           key={id}
           surveyId={id}
           onExpired={onExpired}
-          onAccessLost={onAccessLost}
+          onPublicationChange={(publication) => {
+            if (publication) loadedId.current = id;
+          }}
+          onAccessLost={() => {
+            // До первого успешного GET на отдельной странице ещё нет данных автора.
+            if (loadedId.current === id) onAccessLost?.();
+          }}
         />
       ) : (
         <p role="alert">Опрос не найден.</p>

@@ -401,3 +401,172 @@ describe('регрессии reviewer-d15-005: границы валидации
     await waitFor(() => expect(onPublicationChange).toHaveBeenLastCalledWith(published));
   });
 });
+
+const accessDenied = () =>
+  jsonResponse({ code: 'SURVEY_NOT_FOUND', message: 'Опрос не найден' }, 404);
+
+describe('регрессии reviewer-d15-007: неподтверждённый переход (дефект 3)', () => {
+  it.each([
+    ['publish', draft, 'Опубликовать опрос', published, 'Опубликован', false],
+    ['close', published, 'Закрыть приём ответов', closed, 'Закрыт', true],
+  ] as const)(
+    'после обрыва тела 200 для %s и сбоя контрольного GET блокирует повтор до подтверждённого статуса',
+    async (action, initial, label, after, afterLabel, startsPublished) => {
+      const onGuardChange = vi.fn();
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(jsonResponse(initial))
+        .mockImplementationOnce(async () => csrfResponse())
+        .mockResolvedValueOnce(new Response('{', { status: 200 }))
+        .mockResolvedValueOnce(new Response('db-down', { status: 500 }))
+        .mockResolvedValueOnce(jsonResponse(after));
+      const posts = () =>
+        fetchMock.mock.calls.filter(
+          ([u, i]) => u === `${baseUrl}/${action}` && i?.method === 'POST',
+        );
+
+      render(
+        <SurveyPublicationSection
+          surveyId="42"
+          onExpired={vi.fn()}
+          onGuardChange={onGuardChange}
+        />,
+      );
+      fireEvent.click(await screen.findByRole('button', { name: label }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'не удалось проверить актуальное состояние',
+      );
+      const primary = screen.getByRole('button', { name: label });
+      expect(primary).toBeDisabled();
+      fireEvent.click(primary);
+      expect(screen.getByRole('button', { name: 'Обновить состояние' })).toBeEnabled();
+      expect(onGuardChange).toHaveBeenLastCalledWith({
+        published: startsPublished,
+        unconfirmed: true,
+      });
+      expect(posts()).toHaveLength(1);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Обновить состояние' }));
+      expect(await screen.findByText(afterLabel)).toBeVisible();
+      await waitFor(() =>
+        expect(onGuardChange).toHaveBeenLastCalledWith({ published: true, unconfirmed: false }),
+      );
+      expect(posts()).toHaveLength(1);
+    },
+  );
+});
+
+describe('регрессии reviewer-d15-007: запрет записи не снимается при обновлении статуса (дефект 2)', () => {
+  it.each([
+    ['медленный GET', () => new Promise<Response>(() => {})],
+    ['ответ 500', async () => new Response('db-down', { status: 500 })],
+  ] as const)('сохраняет признак публикации при обновлении: %s', async (_name, reply) => {
+    const onGuardChange = vi.fn();
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse(published))
+      .mockImplementationOnce(reply);
+
+    render(
+      <SurveyPublicationSection surveyId="42" onExpired={vi.fn()} onGuardChange={onGuardChange} />,
+    );
+    await screen.findByText('Опубликован');
+    await waitFor(() =>
+      expect(onGuardChange).toHaveBeenLastCalledWith({ published: true, unconfirmed: false }),
+    );
+    const before = onGuardChange.mock.calls.length;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить состояние' }));
+    await waitFor(() => expect(screen.queryByText('Опубликован')).not.toBeInTheDocument());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const during = onGuardChange.mock.calls.slice(before).map(([guard]) => guard.published);
+    expect(during.every(Boolean)).toBe(true);
+    expect(onGuardChange).toHaveBeenLastCalledWith({ published: true, unconfirmed: false });
+  });
+
+  it.each([
+    ['при первичной загрузке', 0],
+    ['при обновлении', 1],
+  ] as const)('сообщает о потере доступа при 404 %s', async (_name, refreshes) => {
+    const onAccessLost = vi.fn();
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockResolvedValueOnce(refreshes ? jsonResponse(published) : accessDenied());
+    if (refreshes) fetchMock.mockResolvedValueOnce(accessDenied());
+
+    render(
+      <SurveyPublicationSection surveyId="42" onExpired={vi.fn()} onAccessLost={onAccessLost} />,
+    );
+    if (refreshes) {
+      fireEvent.click(await screen.findByRole('button', { name: 'Обновить состояние' }));
+    }
+    expect(await screen.findByRole('alert')).toHaveTextContent('Опрос не найден');
+    expect(onAccessLost).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Копировать ссылку' })).not.toBeInTheDocument();
+  });
+});
+
+function routeFetch(routes: Record<string, () => Response | Promise<Response>>) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const handler = routes[`${init?.method ?? 'GET'} ${String(input)}`];
+    return handler ? handler() : new Response(null, { status: 404 });
+  });
+}
+
+describe('регрессии reviewer-d15-007: смена пользователя в другой вкладке', () => {
+  it('при возврате фокуса перепроверяет /me и убирает ссылку прежнего пользователя', async () => {
+    let currentUser = { id: 1, email: 'author-a@example.test' };
+    routeFetch({
+      'GET /api/auth/me': () => jsonResponse(currentUser),
+      [`GET ${baseUrl}/publication`]: () =>
+        currentUser.id === 1 ? jsonResponse(published) : accessDenied(),
+    });
+    render(
+      <MemoryRouter initialEntries={['/surveys/42/publication']}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByDisplayValue(`${window.location.origin}/s/${pubId}`)).toBeVisible();
+
+    currentUser = { id: 2, email: 'author-b@example.test' };
+    fireEvent.focus(window);
+
+    expect(await screen.findByText('author-b@example.test')).toBeVisible();
+    await waitFor(() =>
+      expect(
+        screen.queryByDisplayValue(`${window.location.origin}/s/${pubId}`),
+      ).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('Опрос не найден');
+  });
+
+  it('поздний 200 прежнего пользователя после смены сессии не показывает ссылку', async () => {
+    let currentUser = { id: 1, email: 'author-a@example.test' };
+    let finishPost!: (value: Response) => void;
+    routeFetch({
+      'GET /api/auth/me': () => jsonResponse(currentUser),
+      [`GET ${baseUrl}/publication`]: () =>
+        currentUser.id === 1 ? jsonResponse(draft) : accessDenied(),
+      [`GET ${csrfUrl}`]: () => csrfResponse(),
+      [`POST ${baseUrl}/publish`]: () =>
+        new Promise<Response>((resolve) => {
+          finishPost = resolve;
+        }),
+    });
+    render(
+      <MemoryRouter initialEntries={['/surveys/42/publication']}>
+        <App />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Опубликовать опрос' }));
+    await waitFor(() => expect(finishPost).toBeDefined());
+
+    currentUser = { id: 2, email: 'author-b@example.test' };
+    fireEvent.focus(window);
+    expect(await screen.findByText('author-b@example.test')).toBeVisible();
+    finishPost(jsonResponse(published));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Опрос не найден');
+    expect(
+      screen.queryByDisplayValue(`${window.location.origin}/s/${pubId}`),
+    ).not.toBeInTheDocument();
+  });
+});

@@ -63,5 +63,19 @@ export function useSession() {
       });
   }, []);
 
+  const authenticated = session.kind === 'authenticated';
+  useEffect(() => {
+    if (!authenticated) return;
+    const onReturn = () => {
+      if (document.visibilityState !== 'hidden') recheckSession();
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [authenticated, recheckSession]);
+
   return { session, checkSession, onLogout, recheckSession };
 }
