@@ -1,18 +1,8 @@
 import { useId, useState } from 'react';
+import { statusNames, type SurveySummary } from '../api/surveys';
 import styles from './SurveyList.module.css';
 
-const statusNames = {
-  DRAFT: 'Черновик',
-  PUBLISHED: 'Опубликован',
-  CLOSED: 'Закрыт',
-};
-
-export interface SurveySummary {
-  id: number | string;
-  title: string;
-  status: keyof typeof statusNames;
-  completedCount: number;
-}
+export type { SurveySummary } from '../api/surveys';
 
 interface Props {
   /** Загруженные опросы текущего автора. Доступ и число завершённых прохождений определяет сервер. */

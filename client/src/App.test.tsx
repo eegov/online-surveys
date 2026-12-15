@@ -3,6 +3,12 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
+// Здесь проверяем последовательность запросов авторизации. Список проверяется в App.surveys.test.tsx.
+vi.mock('./api/surveys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./api/surveys')>()),
+  fetchSurveys: async () => [],
+}));
+
 const user = { id: 1, email: 'author@example.org' };
 const credentials = { email: user.email, password: ' test-password ' };
 const guest = () => new Response(null, { status: 401 });

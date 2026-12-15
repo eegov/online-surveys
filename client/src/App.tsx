@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Navigate, Outlet, Route, Routes } from 'react-router';
 import { Layout } from './components/Layout';
 import { AuthPage } from './pages/AuthPage';
-import { HomePage, NotFoundPage, SurveysPage } from './pages/pages';
+import { HomePage, NotFoundPage } from './pages/pages';
+import { SurveysPage } from './pages/SurveysPage';
 import { useSession, type Session } from './useSession';
 
 function LoginRoute({ session, checkSession }: { session: Session; checkSession: () => void }) {
@@ -19,7 +20,7 @@ function LoginRoute({ session, checkSession }: { session: Session; checkSession:
 }
 
 export default function App() {
-  const { session, checkSession, onLogout } = useSession();
+  const { session, checkSession, onLogout, onUnauthorized } = useSession();
   const signedIn = session.kind === 'authenticated';
   const ready = signedIn || session.kind === 'guest';
 
@@ -34,7 +35,13 @@ export default function App() {
         <Route element={ready ? <Outlet /> : <></>}>
           <Route
             path="surveys"
-            element={signedIn ? <SurveysPage /> : <Navigate to="/login" replace />}
+            element={
+              signedIn ? (
+                <SurveysPage key={session.user.id} onUnauthorized={onUnauthorized} />
+              ) : (
+                <Navigate to="/login" replace />
+              )
+            }
           />
           <Route
             path="register"
