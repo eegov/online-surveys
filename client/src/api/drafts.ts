@@ -20,7 +20,7 @@ function checkStatus(response: Response, expected: number) {
     400: 'Проверьте название и описание опроса.',
     403: 'Нет доступа к опросу или сессия устарела. Обновите страницу.',
     404: 'Опрос не найден.',
-    409: 'Изменять и удалять можно только черновики.',
+    409: 'Удалять можно только черновики.',
   };
   if (messages[response.status]) throw new DraftError(messages[response.status]);
   throw new Error('Неожиданный ответ сервера');

@@ -9,6 +9,14 @@ const button = (name: string) => screen.getByRole('button', { name });
 const publish = 'Опубликовать опрос';
 const refresh = 'Обновить состояние';
 const title = () => screen.getByLabelText('Название опроса');
+function metadataOnly() {
+  expect(title()).not.toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Описание')).not.toHaveAttribute('readonly');
+  expect(button('Сохранить изменения')).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Удалить опрос' })).toBeNull();
+  expect(button('Сохранить вопросы')).toBeDisabled();
+  expect(screen.getByDisplayValue('Вопрос')).toBeDisabled();
+}
 function locked() {
   expect(title()).toHaveAttribute('readonly');
   expect(screen.getByLabelText('Описание')).toHaveAttribute('readonly');
@@ -41,6 +49,7 @@ async function setup(
   const actions = vi.fn<() => Promise<Response>>();
   const status = vi.fn<() => Promise<Response>>().mockResolvedValueOnce(initial);
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) => {
+    if (path === '/api/surveys') return Response.json([]);
     if (path === '/api/auth/me') return Response.json({ id: 1, email: 'one@example.org' });
     if (path === '/api/auth/csrf') return new Response(null, { status: 204 });
     if (path === '/api/surveys/42')
@@ -56,7 +65,7 @@ async function setup(
       </MemoryRouter>,
     );
   });
-  if (initial.ok) await screen.findByRole('button', { name: publish });
+  if (initial.ok) await screen.findByRole('button', { name: refresh });
   else await screen.findByRole('alert');
   return { actions, status };
 }
@@ -76,17 +85,17 @@ it('блокирует публикацию при вводе и правки в
   locked();
   await act(async () => finish(Response.json(live)));
   const close = await screen.findByRole('button', { name: 'Закрыть приём ответов' });
-  locked();
+  metadataOnly();
   const closed = { ...live, status: 'CLOSED' };
   actions.mockResolvedValueOnce(Response.json(closed));
   fireEvent.click(close);
   await screen.findByRole('button', { name: 'Открыть приём снова' });
-  locked();
+  metadataOnly();
   status.mockResolvedValueOnce(Response.json(closed));
   fireEvent.click(button(refresh));
-  locked();
+  expect(button('Сохранить вопросы')).toBeDisabled();
   await screen.findByRole('button', { name: 'Открыть приём снова' });
-  locked();
+  metadataOnly();
 });
 
 it('при 409 и сбое сверки запрещает запись до подтверждения черновика', async () => {
@@ -120,7 +129,10 @@ it('после отказа 400 снова разрешает редактиро
 });
 it('при недоступном статусе блокирует правки до успешной повторной загрузки', async () => {
   const { status } = await setup(new Response(null, { status: 500 }));
-  locked();
+  expect(title()).toHaveAttribute('readonly');
+  expect(button('Сохранить изменения')).toBeDisabled();
+  expect(button('Удалить опрос')).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Сохранить вопросы' })).toBeNull();
   status.mockResolvedValueOnce(Response.json(draft));
   fireEvent.click(button('Повторить загрузку'));
   await screen.findByRole('button', { name: publish });
@@ -145,3 +157,30 @@ it('не публикует при несохранённой правке за�
   fireEvent.change(screen.getByDisplayValue('Вопрос'), { target: { value: 'Изменённый' } });
   expect(button(publish)).toBeDisabled();
 });
+it.each([live, { ...live, status: 'CLOSED' }])(
+  'редактирует название и описание при $status без запроса вопросов',
+  async (publication) => {
+    await setup(Response.json(publication));
+    const calls = vi.mocked(fetch).mock.calls;
+    expect(calls.some(([path]) => String(path).endsWith('/questions'))).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Удалить опрос' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Добавить вопрос' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.change(title(), { target: { value: 'Другое название' } });
+    fireEvent.change(screen.getByLabelText('Описание'), { target: { value: 'Новое описание' } });
+    fireEvent.click(screen.getByRole('link', { name: 'Мои опросы' }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(title()).toHaveValue('Другое название');
+    fireEvent.click(button('Сохранить изменения'));
+    await screen.findByRole('heading', { name: 'Мои опросы' });
+    const patch = calls.find(([, init]) => init?.method === 'PATCH');
+    expect(patch?.[0]).toBe('/api/surveys/42');
+    expect(patch?.[1]?.headers).toMatchObject({ 'X-Expected-User-Id': '1' });
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
+      title: 'Другое название',
+      description: 'Новое описание',
+    });
+    expect(calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+  },
+);

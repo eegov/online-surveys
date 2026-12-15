@@ -1,4 +1,4 @@
-import { useEffect, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
 import { Link, useParams } from 'react-router';
 import { SessionExpiredError } from '../api/auth';
 import { draftMessage, loadDraft, type Draft } from '../api/drafts';
@@ -53,6 +53,18 @@ function publishBlockedReason(status: DraftFormStatus, changed: boolean, ready: 
     return 'Сначала сохраните изменения опроса и вопросов.';
   if (!ready) return 'Для публикации нужен хотя бы один сохранённый вопрос.';
 }
+
+function useEditorGuard() {
+  const [guard, setGuard] = useState<PublicationGuard>({ published: false, unconfirmed: true });
+  const [showQuestions, setShowQuestions] = useState(false);
+  const reportGuard = useCallback((next: PublicationGuard) => {
+    setGuard(next);
+    // После публикации GET вопросов вернёт 409. Уже открытый ввод сохраняем до ухода.
+    if (!next.published && !next.unconfirmed) setShowQuestions(true);
+  }, []);
+  return { guard, showQuestions, reportGuard };
+}
+
 function ReadyDraftSections({
   userId,
   onExpired,
@@ -64,10 +76,10 @@ function ReadyDraftSections({
   const [status, setStatus] = useState<DraftFormStatus>(cleanDraft);
   const [draftBusy, setDraftBusy] = useState(false);
   const [questions, setQuestions] = useState(cleanQuestions);
-  const [guard, setGuard] = useState<PublicationGuard>({ published: false, unconfirmed: true });
+  const { guard, showQuestions, reportGuard } = useEditorGuard();
   const [publishing, setPublishing] = useState(false);
   const [ready, setReady] = useState(false);
-  const locked = publishing || guard.published || guard.unconfirmed;
+  const locked = publishing || guard.unconfirmed;
   const changed = questions.dirty || questions.hasError;
   useUnsavedNavigationGuard(status.dirty || changed || questions.saving, leaveMessageRef);
   return (
@@ -80,23 +92,26 @@ function ReadyDraftSections({
         onBusyChange={setDraftBusy}
         blockActions={questions.saving || locked}
         freezeFields={locked}
+        allowDelete={!guard.published}
         onSaved={onSaved}
         onStatusChange={setStatus}
       />
-      <SurveyQuestionsSection
-        surveyId={draft.id}
-        onExpired={onExpired}
-        onStatusChange={setQuestions}
-        disabled={draftBusy || locked}
-        onReadyChange={setReady}
-      />
+      {showQuestions && (
+        <SurveyQuestionsSection
+          surveyId={draft.id}
+          onExpired={onExpired}
+          onStatusChange={setQuestions}
+          disabled={draftBusy || locked || guard.published}
+          onReadyChange={setReady}
+        />
+      )}
       <SurveyPublicationSection
         surveyId={draft.id}
         onExpired={onExpired}
         onAccessLost={onAccessLost}
-        onGuardChange={setGuard}
+        onGuardChange={reportGuard}
         onBusyChange={setPublishing}
-        disabled={draftBusy || status.busy || questions.saving}
+        disabled={draftBusy || questions.saving}
         publishBlockedReason={publishBlockedReason(status, changed, ready)}
       />
     </>

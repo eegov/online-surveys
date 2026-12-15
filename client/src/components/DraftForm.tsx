@@ -24,6 +24,7 @@ interface Props {
   stayOnSave?: boolean;
   blockActions?: boolean;
   freezeFields?: boolean;
+  allowDelete?: boolean;
   onSaved?: (draft: Draft) => void;
   onBusyChange?: (busy: boolean) => void;
   onStatusChange?: (status: DraftFormStatus) => void;
@@ -39,6 +40,7 @@ function useDraftAction({
   draft,
   onExpired,
   stayOnSave,
+  allowDelete = true,
   blockActions,
   onSaved,
   onBusyChange,
@@ -101,6 +103,7 @@ function useDraftAction({
   function remove() {
     if (
       blockActions ||
+      !allowDelete ||
       !draft ||
       !window.confirm('Удалить опрос «' + draft.title + '»? Это действие нельзя отменить.')
     )
@@ -116,11 +119,13 @@ function useDraftAction({
 
 function DraftActions({
   editing,
+  allowDelete,
   pending,
   blocked,
   remove,
 }: {
   editing: boolean;
+  allowDelete: boolean;
   pending: 'saving' | 'deleting' | null;
   blocked: boolean;
   remove: () => void;
@@ -132,7 +137,7 @@ function DraftActions({
         {pending === 'saving' ? 'Сохраняем…' : editing ? 'Сохранить изменения' : 'Создать черновик'}
       </button>
       {!pending && <Link to="/surveys">К списку опросов</Link>}
-      {editing && (
+      {editing && allowDelete && (
         <button className={styles.remove} type="button" disabled={disabled} onClick={remove}>
           {pending === 'deleting' ? 'Удаляем…' : 'Удалить опрос'}
         </button>
@@ -277,6 +282,7 @@ export function DraftForm(props: Props) {
       <DraftFeedback error={error} notice={notice} />
       <DraftActions
         editing={Boolean(draft)}
+        allowDelete={props.allowDelete !== false}
         pending={pending}
         blocked={blockActions}
         remove={remove}

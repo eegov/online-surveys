@@ -380,16 +380,14 @@ it('при несовпадении X-User-Id в контрольном /me ск
 
 function checkLinks(table: HTMLElement, rows: { id: string; title: string; status: string }[]) {
   const links = within(table).getAllByRole('link');
-  expect(links).toHaveLength(rows.length * 2);
+  expect(links).toHaveLength(rows.length * 2 + rows.filter((row) => row.status !== 'DRAFT').length);
   for (const row of rows) {
     const result = within(table).getByRole('link', {
       name: 'Результаты опроса «' + row.title + '»',
     });
     expect(result).toHaveAttribute('href', '/surveys/' + row.id + '/results');
     const editor = within(table).queryByRole('link', { name: row.title });
-    if (row.status === 'DRAFT')
-      expect(editor).toHaveAttribute('href', '/surveys/' + row.id + '/edit');
-    else expect(editor).toBeNull();
+    expect(editor).toHaveAttribute('href', '/surveys/' + row.id + '/edit');
   }
 }
 
@@ -416,15 +414,15 @@ function mockDraftLifecycle() {
     .mockResolvedValueOnce(account())
     .mockResolvedValueOnce(numeric([survey, draft, closed]))
     .mockResolvedValueOnce(numeric({ ...draft, description: null }))
-    .mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(publication())
+    .mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(account())
     .mockResolvedValueOnce(numeric({ ...changed, description: null }))
     .mockResolvedValueOnce(numeric([survey, changed, closed]))
     .mockResolvedValueOnce(numeric({ ...changed, description: null }))
-    .mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(publication())
+    .mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(account())
     .mockResolvedValueOnce(empty())
@@ -432,7 +430,7 @@ function mockDraftLifecycle() {
 
   return { draft, changed, closed, request, confirm, userId, url, csrf };
 }
-it('открывает только черновик и обновляет список после изменения и удаления', async () => {
+it('открывает редактор и обновляет список после изменения и удаления', async () => {
   const { draft, changed, closed, request, confirm, userId, url, csrf } = mockDraftLifecycle();
   openSurveys();
   const table = await screen.findByRole('table', { name: 'Опросы автора' });
@@ -482,15 +480,15 @@ it('открывает только черновик и обновляет сп�
     ['GET', me],
     ['GET', list],
     ['GET', url],
-    ['GET', url + '/questions'],
     ['GET', url + '/publication'],
+    ['GET', url + '/questions'],
     ['GET', csrf],
     ['GET', me],
     ['PATCH', url],
     ['GET', list],
     ['GET', url],
-    ['GET', url + '/questions'],
     ['GET', url + '/publication'],
+    ['GET', url + '/questions'],
     ['GET', csrf],
     ['GET', me],
     ['DELETE', url],
