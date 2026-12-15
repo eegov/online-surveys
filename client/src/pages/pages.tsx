@@ -19,15 +19,6 @@ export function SurveysPage() {
   );
 }
 
-export function LoginPage() {
-  return (
-    <section>
-      <h1>Вход</h1>
-      <p>Регистрация и вход появятся на этапе «Инфраструктура».</p>
-    </section>
-  );
-}
-
 export function NotFoundPage() {
   return (
     <section>
