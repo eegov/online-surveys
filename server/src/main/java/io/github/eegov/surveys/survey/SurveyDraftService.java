@@ -74,7 +74,18 @@ public class SurveyDraftService {
      * Длина считается в символах Unicode, как её считает PostgreSQL для {@code varchar(200)}.
      */
     static String validTitle(String title) {
-        String trimmed = title == null ? "" : title.strip();
+        if (title == null) {
+            throw new InvalidSurveyException("Укажите название опроса");
+        }
+        int start = 0;
+        int end = title.length();
+        while (start < end && isTitleSpace(title.charAt(start))) {
+            start++;
+        }
+        while (end > start && isTitleSpace(title.charAt(end - 1))) {
+            end--;
+        }
+        String trimmed = title.substring(start, end);
         if (trimmed.isEmpty()) {
             throw new InvalidSurveyException("Укажите название опроса");
         }
@@ -83,6 +94,10 @@ public class SurveyDraftService {
                     "Название опроса должно быть не длиннее " + TITLE_MAX_LENGTH + " символов");
         }
         return trimmed;
+    }
+
+    private static boolean isTitleSpace(char character) {
+        return Character.isWhitespace(character) || Character.isSpaceChar(character);
     }
 
     /** Пустое описание хранится как его отсутствие. */

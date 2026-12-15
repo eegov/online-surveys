@@ -142,6 +142,30 @@ class SurveyDraftServiceIT {
     }
 
     @Test
+    void nonBreakingSpacesAloneCannotCreateOrOverwriteATitle() {
+        assertThatThrownBy(() -> drafts.create(alice, "\u00A0", null))
+                .isInstanceOf(InvalidSurveyException.class).hasMessage("Укажите название опроса");
+        Long id = drafts.create(alice, "Опрос", "Описание").id();
+        assertThatThrownBy(() -> drafts.update(alice, id, "\t\u00A0 \u202F\u2007", null))
+                .isInstanceOf(InvalidSurveyException.class).hasMessage("Укажите название опроса");
+        assertThat(drafts.get(alice, id).title()).isEqualTo("Опрос");
+        assertThat(drafts.get(alice, id).description()).isEqualTo("Описание");
+        assertThat(count("select count(*) from survey")).isOne();
+    }
+
+    @Test
+    void trimsOnlyTitleEdgesBeforeCheckingCodePointLimit() {
+        String longest = EMOJI.repeat(SurveyDraftService.TITLE_MAX_LENGTH);
+        Long id = drafts.create(alice, "\u00A0 " + longest + "\u202F", "\u00A0").id();
+        assertThat(drafts.get(alice, id).title()).isEqualTo(longest);
+        assertThat(drafts.get(alice, id).description()).isEqualTo("\u00A0");
+        assertThatThrownBy(() -> drafts.update(alice, id, "\u00A0" + longest + "я ", null))
+                .isInstanceOf(InvalidSurveyException.class).hasMessageContaining("200");
+        drafts.update(alice, id, " \u00A0Опрос\u00A0  1\u2007\t", null);
+        assertThat(drafts.get(alice, id).title()).isEqualTo("Опрос\u00A0  1");
+    }
+
+    @Test
     void publishedAndClosedSurveysAreNotChanged() {
         for (SurveyStatus status : new SurveyStatus[] {SurveyStatus.PUBLISHED, SurveyStatus.CLOSED}) {
             Survey survey = new Survey(users.getReferenceById(alice), "Не черновик");
