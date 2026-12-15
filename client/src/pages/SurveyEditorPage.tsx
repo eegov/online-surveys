@@ -1,16 +1,21 @@
-import { useEffect, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
 import { Link, useParams } from 'react-router';
 import { SessionExpiredError } from '../api/auth';
 import { draftMessage, loadDraft, type Draft } from '../api/drafts';
 import type { QuestionEditorStatus } from '../api/questions';
 import { SurveyQuestionsSection } from '../components/SurveyQuestionsSection';
 import { DraftForm, type DraftFormStatus } from '../components/DraftForm';
+import {
+  SurveyPublicationSection,
+  type PublicationGuard,
+} from '../components/SurveyPublicationSection';
 import styles from './SurveyEditorPage.module.css';
 
 type Props = {
   leaveMessageRef: MutableRefObject<string | null>;
   userId: number | string;
   onExpired: () => void;
+  onAccessLost: () => void;
 };
 type State =
   { kind: 'loading' } | { kind: 'ready'; draft: Draft } | { kind: 'error'; message: string };
@@ -43,16 +48,38 @@ function NewDraftSection({ userId, onExpired, leaveMessageRef }: Props) {
   return <DraftForm userId={userId} onExpired={onExpired} onStatusChange={setStatus} />;
 }
 
+function publishBlockedReason(status: DraftFormStatus, changed: boolean, ready: boolean) {
+  if (status.dirty || status.error || changed)
+    return 'Сначала сохраните изменения опроса и вопросов.';
+  if (!ready) return 'Для публикации нужен хотя бы один сохранённый вопрос.';
+}
+
+function useEditorGuard() {
+  const [guard, setGuard] = useState<PublicationGuard>({ published: false, unconfirmed: true });
+  const [showQuestions, setShowQuestions] = useState(false);
+  const reportGuard = useCallback((next: PublicationGuard) => {
+    setGuard(next);
+    // После публикации GET вопросов вернёт 409. Уже открытый ввод сохраняем до ухода.
+    if (!next.published && !next.unconfirmed) setShowQuestions(true);
+  }, []);
+  return { guard, showQuestions, reportGuard };
+}
+
 function ReadyDraftSections({
   userId,
   onExpired,
   leaveMessageRef,
   draft,
   onSaved,
+  onAccessLost,
 }: Props & { draft: Draft; onSaved: (saved: Draft) => void }) {
   const [status, setStatus] = useState<DraftFormStatus>(cleanDraft);
   const [draftBusy, setDraftBusy] = useState(false);
   const [questions, setQuestions] = useState(cleanQuestions);
+  const { guard, showQuestions, reportGuard } = useEditorGuard();
+  const [publishing, setPublishing] = useState(false);
+  const [ready, setReady] = useState(false);
+  const locked = publishing || guard.unconfirmed;
   const changed = questions.dirty || questions.hasError;
   useUnsavedNavigationGuard(status.dirty || changed || questions.saving, leaveMessageRef);
   return (
@@ -63,15 +90,29 @@ function ReadyDraftSections({
         onExpired={onExpired}
         stayOnSave={changed}
         onBusyChange={setDraftBusy}
-        blockActions={questions.saving}
+        blockActions={questions.saving || locked}
+        freezeFields={locked}
+        allowDelete={!guard.published}
         onSaved={onSaved}
         onStatusChange={setStatus}
       />
-      <SurveyQuestionsSection
+      {showQuestions && (
+        <SurveyQuestionsSection
+          surveyId={draft.id}
+          onExpired={onExpired}
+          onStatusChange={setQuestions}
+          disabled={draftBusy || locked || guard.published}
+          onReadyChange={setReady}
+        />
+      )}
+      <SurveyPublicationSection
         surveyId={draft.id}
         onExpired={onExpired}
-        onStatusChange={setQuestions}
-        disabled={draftBusy}
+        onAccessLost={onAccessLost}
+        onGuardChange={reportGuard}
+        onBusyChange={setPublishing}
+        disabled={draftBusy || questions.saving}
+        publishBlockedReason={publishBlockedReason(status, changed, ready)}
       />
     </>
   );
@@ -87,7 +128,13 @@ export function SurveyEditorPage(props: Props) {
   );
 }
 
-function ExistingDraft({ id, userId, onExpired, leaveMessageRef }: Props & { id: string }) {
+function ExistingDraft({
+  id,
+  userId,
+  onExpired,
+  onAccessLost,
+  leaveMessageRef,
+}: Props & { id: string }) {
   const [state, setState] = useState<State>({ kind: 'loading' });
 
   useEffect(() => {
@@ -114,6 +161,10 @@ function ExistingDraft({ id, userId, onExpired, leaveMessageRef }: Props & { id:
         leaveMessageRef={leaveMessageRef}
         draft={state.draft}
         onExpired={onExpired}
+        onAccessLost={() => {
+          setState({ kind: 'error', message: 'Опрос недоступен.' });
+          onAccessLost();
+        }}
         onSaved={(draft) => setState({ kind: 'ready', draft })}
       />
     );

@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type Dispatch,
@@ -36,6 +37,7 @@ interface SurveyQuestionsSectionProps {
   onExpired: () => void;
   onStatusChange?: (status: QuestionEditorStatus) => void;
   disabled?: boolean;
+  onReadyChange?: (ready: boolean) => void;
 }
 
 type ReadyState = {
@@ -426,11 +428,16 @@ export function SurveyQuestionsSection({
   surveyId,
   onExpired,
   onStatusChange,
+  onReadyChange,
   disabled = false,
 }: SurveyQuestionsSectionProps) {
   const headingId = useId();
   const { current, updateQuestions, retryLoad, applyServerPreview, keepLocalCopy, save } =
     useSurveyQuestions(surveyId, onExpired, onStatusChange, disabled);
+  const ready = current.status === 'ready' && current.baseline.length > 0;
+  useLayoutEffect(() => {
+    onReadyChange?.(ready);
+  }, [ready, onReadyChange]);
 
   return (
     <section className={styles.section} aria-labelledby={headingId}>

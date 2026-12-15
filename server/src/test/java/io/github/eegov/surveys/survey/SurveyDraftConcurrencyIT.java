@@ -36,6 +36,7 @@ class SurveyDraftConcurrencyIT {
     private static final int TIMEOUT_SECONDS = 15;
     private static final long POLL_INTERVAL_MILLIS = 20L;
     private static final long MISSING_ID_OFFSET = 1000L;
+    private static final String CONCURRENT_PUBLIC_ID = "concurrentPublicId_0123456789";
 
     @Container
     @ServiceConnection
@@ -73,7 +74,7 @@ class SurveyDraftConcurrencyIT {
     }
 
     @Test
-    void updateWaitingOnConcurrentPublishIsRejectedWithoutOverwritingStatusOrData() throws Exception {
+    void updateWaitingOnConcurrentPublishChangesTextWithoutOverwritingPublication() throws Exception {
         Long id = drafts.create(alice, "Исходное название", "Исходное описание").id();
         CountDownLatch locked = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -83,30 +84,36 @@ class SurveyDraftConcurrencyIT {
         try {
             Future<?> publisher = pool.submit(() -> inTransaction(() -> {
                 holderPid.set(currentBackendPid());
-                jdbcTemplate.update("update survey set status = 'PUBLISHED' where id = ?", id);
+                jdbcTemplate.update("update survey set status = 'PUBLISHED', access_mode = 'AUTHENTICATED',"
+                        + " attempt_limit = 2, public_id = ? where id = ?", CONCURRENT_PUBLIC_ID, id);
                 locked.countDown();
                 awaitLatch(release);
             }));
 
             awaitLatch(locked);
-            Future<?> updater = pool.submit(() -> drafts.update(alice, id, "Перезаписанное", "Новое описание"));
+            Future<SurveyDraft> updater = pool.submit(
+                    () -> drafts.update(alice, id, "Перезаписанное", "Новое описание"));
             awaitBlockedBy(holderPid.get());
             release.countDown();
 
             publisher.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            assertThatThrownBy(() -> updater.get(TIMEOUT_SECONDS, TimeUnit.SECONDS))
-                    .hasCauseInstanceOf(SurveyNotDraftException.class);
+            assertThat(updater.get(TIMEOUT_SECONDS, TimeUnit.SECONDS).title()).isEqualTo("Перезаписанное");
         } finally {
             release.countDown();
             pool.shutdownNow();
         }
 
+        // Обновление ждало блокировку и перечитало строку: публикация не откатилась устаревшим состоянием.
         Map<String, Object> row = jdbcTemplate.queryForMap(
-                "select status, title, description from survey where id = ?", id);
+                "select status, access_mode, attempt_limit, public_id, title, description from survey where id = ?",
+                id);
         assertThat(row)
                 .containsEntry("status", "PUBLISHED")
-                .containsEntry("title", "Исходное название")
-                .containsEntry("description", "Исходное описание");
+                .containsEntry("access_mode", "AUTHENTICATED")
+                .containsEntry("attempt_limit", 2)
+                .containsEntry("public_id", CONCURRENT_PUBLIC_ID)
+                .containsEntry("title", "Перезаписанное")
+                .containsEntry("description", "Новое описание");
     }
 
     @Test

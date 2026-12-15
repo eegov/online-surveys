@@ -14,6 +14,7 @@ import styles from './DraftForm.module.css';
 export interface DraftFormStatus {
   dirty: boolean;
   busy: boolean;
+  error?: boolean;
 }
 
 interface Props {
@@ -22,6 +23,8 @@ interface Props {
   onExpired: () => void;
   stayOnSave?: boolean;
   blockActions?: boolean;
+  freezeFields?: boolean;
+  allowDelete?: boolean;
   onSaved?: (draft: Draft) => void;
   onBusyChange?: (busy: boolean) => void;
   onStatusChange?: (status: DraftFormStatus) => void;
@@ -37,6 +40,7 @@ function useDraftAction({
   draft,
   onExpired,
   stayOnSave,
+  allowDelete = true,
   blockActions,
   onSaved,
   onBusyChange,
@@ -99,6 +103,7 @@ function useDraftAction({
   function remove() {
     if (
       blockActions ||
+      !allowDelete ||
       !draft ||
       !window.confirm('Удалить опрос «' + draft.title + '»? Это действие нельзя отменить.')
     )
@@ -114,11 +119,13 @@ function useDraftAction({
 
 function DraftActions({
   editing,
+  allowDelete,
   pending,
   blocked,
   remove,
 }: {
   editing: boolean;
+  allowDelete: boolean;
   pending: 'saving' | 'deleting' | null;
   blocked: boolean;
   remove: () => void;
@@ -130,7 +137,7 @@ function DraftActions({
         {pending === 'saving' ? 'Сохраняем…' : editing ? 'Сохранить изменения' : 'Создать черновик'}
       </button>
       {!pending && <Link to="/surveys">К списку опросов</Link>}
-      {editing && (
+      {editing && allowDelete && (
         <button className={styles.remove} type="button" disabled={disabled} onClick={remove}>
           {pending === 'deleting' ? 'Удаляем…' : 'Удалить опрос'}
         </button>
@@ -217,12 +224,13 @@ function useDraftStatusReporter(
   titleValue: string,
   descriptionValue: string,
   busy: boolean,
+  error: boolean,
   onStatusChange?: (status: DraftFormStatus) => void,
 ) {
   const dirty = isDraftDirty(draft, titleValue, descriptionValue);
   useEffect(() => {
-    onStatusChange?.({ dirty, busy });
-  }, [dirty, busy, onStatusChange]);
+    onStatusChange?.({ dirty, busy, error });
+  }, [dirty, busy, error, onStatusChange]);
   useEffect(() => () => onStatusChange?.({ dirty: false, busy: false }), [onStatusChange]);
 }
 
@@ -236,7 +244,7 @@ export function DraftForm(props: Props) {
   const [descriptionValue, setDescriptionValue] = useState(draft?.description ?? '');
 
   const busy = pending !== null;
-  useDraftStatusReporter(draft, titleValue, descriptionValue, busy, onStatusChange);
+  useDraftStatusReporter(draft, titleValue, descriptionValue, busy, !!error, onStatusChange);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -260,7 +268,7 @@ export function DraftForm(props: Props) {
         draft={draft}
         titleInput={titleInput}
         validation={validation}
-        locked={busy}
+        locked={busy || !!props.freezeFields}
         onTitleChange={(value) => {
           setTitleValue(value);
           setValidation('');
@@ -274,6 +282,7 @@ export function DraftForm(props: Props) {
       <DraftFeedback error={error} notice={notice} />
       <DraftActions
         editing={Boolean(draft)}
+        allowDelete={props.allowDelete !== false}
         pending={pending}
         blocked={blockActions}
         remove={remove}
