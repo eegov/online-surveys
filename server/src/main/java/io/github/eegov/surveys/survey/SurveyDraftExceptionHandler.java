@@ -37,10 +37,16 @@ public class SurveyDraftExceptionHandler {
         return new ErrorResponse("VALIDATION_ERROR", e.getMessage());
     }
 
+    @ExceptionHandler(SurveySettingsLockedException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponse settingsLocked() {
+        return new ErrorResponse("SURVEY_SETTINGS_LOCKED", "Настройки доступа можно менять только у черновика");
+    }
+
     @ExceptionHandler(SurveyNotDraftException.class)
     @ResponseStatus(HttpStatus.CONFLICT)
     public ErrorResponse notDraft() {
-        return new ErrorResponse("SURVEY_NOT_DRAFT", "Изменять и удалять можно только черновики");
+        return new ErrorResponse("SURVEY_NOT_DRAFT", "Удалять можно только черновики");
     }
 
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})

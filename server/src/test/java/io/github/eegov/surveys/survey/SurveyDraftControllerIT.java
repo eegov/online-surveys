@@ -25,6 +25,7 @@ import java.net.http.HttpResponse;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -54,7 +55,7 @@ class SurveyDraftControllerIT {
     private static final String CSRF_MESSAGE = "Сессия устарела. Обновите страницу и повторите действие";
     private static final String UNAUTHORIZED_MESSAGE = "Требуется вход в систему";
     private static final String NOT_FOUND_MESSAGE = "Опрос не найден";
-    private static final String NOT_DRAFT_MESSAGE = "Изменять и удалять можно только черновики";
+    private static final String NOT_DRAFT_MESSAGE = "Удалять можно только черновики";
     private static final String BAD_REQUEST_MESSAGE = "Некорректный формат запроса";
     private static final long UNKNOWN_SURVEY_ID = 999_999L;
 
@@ -271,8 +272,8 @@ class SurveyDraftControllerIT {
         String url = "/api/surveys/" + draft.id();
         assertThat(read(alice.patch(url, draftBody("Новое", null)), SurveyDraft.class).accessMode())
                 .isEqualTo(AccessMode.AUTHENTICATED);
-        assertThat(alice.patch(url, restricted.replace("AUTHENTICATED", "UNKNOWN")).statusCode())
-                .isEqualTo(HTTP_BAD_REQUEST);
+        assertError(alice.patch(url, restricted.replace("AUTHENTICATED", "UNKNOWN")),
+                HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Неизвестный режим доступа");
         SurveyDraft loaded = read(alice.get(url), SurveyDraft.class);
         assertThat(loaded.title()).isEqualTo("Новое");
         assertThat(loaded.accessMode()).isEqualTo(AccessMode.AUTHENTICATED);
@@ -282,23 +283,38 @@ class SurveyDraftControllerIT {
     }
 
     @Test
-    void publishedAndClosedSurveysReturnConflictWithoutChangingData() throws Exception {
+    void publishedAndClosedSurveysEditTitleAndDescriptionButAreNotDeleted() throws Exception {
         Browser alice = registeredAndLoggedIn(ALICE);
         for (SurveyStatus status : new SurveyStatus[] {SurveyStatus.PUBLISHED, SurveyStatus.CLOSED}) {
             Long id = createSurveyWithStatus(ALICE, "Не черновик " + status, status);
+            Survey before = surveys.findById(id).orElseThrow();
 
-            assertError(alice.get("/api/surveys/" + id), HTTP_CONFLICT, "SURVEY_NOT_DRAFT", NOT_DRAFT_MESSAGE);
-            assertError(alice.patch("/api/surveys/" + id, draftBody("Изменено", "Новое")),
-                    HTTP_CONFLICT, "SURVEY_NOT_DRAFT", NOT_DRAFT_MESSAGE);
+            SurveyDraft read = read(alice.get("/api/surveys/" + id), SurveyDraft.class);
+            assertThat(read.title()).isEqualTo("Не черновик " + status);
+            HttpResponse<String> patched = alice.patch("/api/surveys/" + id, draftBody("Изменено", "Новое"));
+            assertThat(patched.statusCode()).isEqualTo(HTTP_OK);
+            SurveyDraft updated = read(patched, SurveyDraft.class);
+            assertThat(updated).isEqualTo(new SurveyDraft(id, "Изменено", "Новое", read.createdAt(),
+                    read.accessMode()));
+            assertThat(read.accessMode()).isEqualTo(AccessMode.AUTHENTICATED);
+            String url = "/api/surveys/" + id;
+            assertThat(alice.patch(url, """
+                    {"title":"Изменено","description":"Новое","accessMode":"AUTHENTICATED"}
+                    """).statusCode()).isEqualTo(HTTP_OK);
+            assertError(alice.patch(url, """
+                    {"title":"Не сохранять","accessMode":"OPEN"}
+                    """), HTTP_CONFLICT, "SURVEY_SETTINGS_LOCKED",
+                    "Настройки доступа можно менять только у черновика");
+            assertThat(read(alice.get("/api/surveys/" + id), SurveyDraft.class)).isEqualTo(updated);
             assertError(alice.delete("/api/surveys/" + id), HTTP_CONFLICT, "SURVEY_NOT_DRAFT", NOT_DRAFT_MESSAGE);
 
             Survey persisted = surveys.findById(id).orElseThrow();
-            assertThat(persisted.getTitle()).isEqualTo("Не черновик " + status);
+            assertThat(persisted.getTitle()).isEqualTo("Изменено");
+            assertThat(persisted.getDescription()).isEqualTo("Новое");
             assertThat(persisted.getStatus()).isEqualTo(status);
-            assertThat(alice.patch("/api/surveys/" + id, """
-                    {"title":"Новое","accessMode":"AUTHENTICATED"}
-                    """).statusCode()).isEqualTo(HTTP_CONFLICT);
-            assertThat(surveys.findById(id).orElseThrow().getAccessMode()).isEqualTo(AccessMode.OPEN);
+            assertThat(persisted.getAccessMode()).isEqualTo(before.getAccessMode());
+            assertThat(persisted.getAttemptLimit()).isEqualTo(before.getAttemptLimit());
+            assertThat(persisted.getPublicId()).isEqualTo(before.getPublicId()).isNotNull();
         }
     }
 
@@ -351,6 +367,11 @@ class SurveyDraftControllerIT {
         User author = users.findByEmail(authorEmail).orElseThrow();
         Survey survey = new Survey(author, title);
         survey.setStatus(status);
+        if (status != SurveyStatus.DRAFT) {
+            survey.setAccessMode(AccessMode.AUTHENTICATED);
+            survey.setAttemptLimit(2);
+            survey.setPublicId(UUID.randomUUID().toString().replace("-", ""));
+        }
         return surveys.saveAndFlush(survey).getId();
     }
 

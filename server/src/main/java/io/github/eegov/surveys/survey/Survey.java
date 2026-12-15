@@ -47,6 +47,10 @@ public class Survey {
     @Column(name = "attempt_limit")
     private Integer attemptLimit;
 
+    /** Случайный публичный идентификатор для ссылки респондента; {@code null} у черновика. */
+    @Column(name = "public_id")
+    private String publicId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -104,6 +108,14 @@ public class Survey {
 
     public void setAttemptLimit(Integer attemptLimit) {
         this.attemptLimit = attemptLimit;
+    }
+
+    public String getPublicId() {
+        return publicId;
+    }
+
+    public void setPublicId(String publicId) {
+        this.publicId = publicId;
     }
 
     public Instant getCreatedAt() {

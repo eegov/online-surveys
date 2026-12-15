@@ -1,7 +1,7 @@
 package io.github.eegov.surveys.survey;
 
 /**
- * Операция над черновиком вызвана для опубликованного или закрытого опроса.
+ * Удаление черновика вызвано для опубликованного или закрытого опроса.
  */
 public class SurveyNotDraftException extends RuntimeException {
 

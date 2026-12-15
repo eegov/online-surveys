@@ -15,6 +15,7 @@ import styles from './DraftForm.module.css';
 export interface DraftFormStatus {
   dirty: boolean;
   busy: boolean;
+  error?: boolean;
 }
 
 interface Props {
@@ -23,6 +24,9 @@ interface Props {
   onExpired: () => void;
   stayOnSave?: boolean;
   blockActions?: boolean;
+  freezeFields?: boolean;
+  settingsLocked?: boolean;
+  allowDelete?: boolean;
   onSaved?: (draft: Draft) => void;
   onBusyChange?: (busy: boolean) => void;
   onStatusChange?: (status: DraftFormStatus) => void;
@@ -38,6 +42,7 @@ function useDraftAction({
   draft,
   onExpired,
   stayOnSave,
+  allowDelete = true,
   blockActions,
   onSaved,
   onBusyChange,
@@ -100,6 +105,7 @@ function useDraftAction({
   function remove() {
     if (
       blockActions ||
+      !allowDelete ||
       !draft ||
       !window.confirm('Удалить опрос «' + draft.title + '»? Это действие нельзя отменить.')
     )
@@ -115,11 +121,13 @@ function useDraftAction({
 
 function DraftActions({
   editing,
+  allowDelete,
   pending,
   blocked,
   remove,
 }: {
   editing: boolean;
+  allowDelete: boolean;
   pending: 'saving' | 'deleting' | null;
   blocked: boolean;
   remove: () => void;
@@ -131,7 +139,7 @@ function DraftActions({
         {pending === 'saving' ? 'Сохраняем…' : editing ? 'Сохранить изменения' : 'Создать черновик'}
       </button>
       {!pending && <Link to="/surveys">К списку опросов</Link>}
-      {editing && (
+      {editing && allowDelete && (
         <button className={styles.remove} type="button" disabled={disabled} onClick={remove}>
           {pending === 'deleting' ? 'Удаляем…' : 'Удалить опрос'}
         </button>
@@ -219,35 +227,54 @@ function useDraftStatusReporter(
   descriptionValue: string,
   accessMode: AccessMode,
   busy: boolean,
+  error: boolean,
   onStatusChange?: (status: DraftFormStatus) => void,
 ) {
   const dirty =
     isDraftDirty(draft, titleValue, descriptionValue) ||
     accessMode !== (draft?.accessMode ?? 'OPEN');
   useEffect(() => {
-    onStatusChange?.({ dirty, busy });
-  }, [dirty, busy, onStatusChange]);
+    onStatusChange?.({ dirty, busy, error });
+  }, [dirty, busy, error, onStatusChange]);
   useEffect(() => () => onStatusChange?.({ dirty: false, busy: false }), [onStatusChange]);
 }
 
-export function DraftForm(props: Props) {
-  const { draft, onStatusChange } = props;
-  const blockActions = Boolean(props.blockActions);
-  const [accessMode, setAccessMode] = useState<AccessMode>(draft?.accessMode ?? 'OPEN');
-  const { save, remove, pending, error, notice, clearNotice } = useDraftAction({
+function useDraftSettings(props: Props) {
+  const initialMode = props.draft?.accessMode ?? 'OPEN';
+  const [selectedMode, setAccessMode] = useState<AccessMode>(initialMode);
+  const accessMode = props.settingsLocked ? initialMode : selectedMode;
+  const actions = useDraftAction({
     ...props,
     onSaved(saved) {
       setAccessMode(saved.accessMode ?? 'OPEN');
       props.onSaved?.(saved);
     },
   });
+  const modeUpdate = props.draft && accessMode === initialMode ? undefined : accessMode;
+  return { ...actions, accessMode, setAccessMode, modeUpdate };
+}
+
+export function DraftForm(props: Props) {
+  const { draft, onStatusChange } = props;
+  const blockActions = Boolean(props.blockActions);
+  const settings = useDraftSettings(props);
+  const { save, remove, pending, error, notice, clearNotice } = settings;
+  const { accessMode, setAccessMode, modeUpdate } = settings;
   const titleInput = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState('');
   const [titleValue, setTitleValue] = useState(draft?.title ?? '');
   const [descriptionValue, setDescriptionValue] = useState(draft?.description ?? '');
 
   const busy = pending !== null;
-  useDraftStatusReporter(draft, titleValue, descriptionValue, accessMode, busy, onStatusChange);
+  useDraftStatusReporter(
+    draft,
+    titleValue,
+    descriptionValue,
+    accessMode,
+    busy,
+    !!error,
+    onStatusChange,
+  );
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -265,7 +292,7 @@ export function DraftForm(props: Props) {
     save({
       title,
       description: description || null,
-      accessMode: draft && accessMode === (draft.accessMode ?? 'OPEN') ? undefined : accessMode,
+      accessMode: modeUpdate,
     });
   }
 
@@ -275,7 +302,7 @@ export function DraftForm(props: Props) {
         draft={draft}
         titleInput={titleInput}
         validation={validation}
-        locked={busy}
+        locked={busy || !!props.freezeFields}
         onTitleChange={(value) => {
           setTitleValue(value);
           setValidation('');
@@ -288,7 +315,7 @@ export function DraftForm(props: Props) {
       />
       <AccessModeField
         value={accessMode}
-        disabled={busy || blockActions}
+        disabled={busy || blockActions || props.settingsLocked}
         onChange={(value) => {
           setAccessMode(value);
           clearNotice();
@@ -297,6 +324,7 @@ export function DraftForm(props: Props) {
       <DraftFeedback error={error} notice={notice} />
       <DraftActions
         editing={Boolean(draft)}
+        allowDelete={props.allowDelete !== false}
         pending={pending}
         blocked={blockActions}
         remove={remove}
