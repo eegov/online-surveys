@@ -22,12 +22,18 @@ function open(path: string) {
   );
 }
 
+function publication() {
+  return new Response(
+    '{"surveyId":9223372036854775807,"status":"DRAFT","publicId":null,"publicPath":null}',
+  );
+}
 function signedIn() {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(author));
   vi.spyOn(globalThis, 'fetch').mockImplementation((path, options) => {
     // Кабинет может независимо запросить список до открытия редактора и после возврата.
     if (path === api && (options?.method ?? 'GET') === 'GET')
       return Promise.resolve(Response.json([]));
+    if (path === url + '/publication') return Promise.resolve(publication());
     return request(path, options);
   });
   return request;
@@ -50,6 +56,10 @@ function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
 
+async function expectEditableDraft() {
+  await screen.findByRole('button', { name: 'Опубликовать опрос' });
+  expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeEnabled();
+}
 async function startCreate() {
   open(create);
   change(await screen.findByLabelText('Название опроса'), draft.title);
@@ -91,7 +101,7 @@ describe('создание черновика', () => {
     });
     finish(Response.json(saved, { status: 201 }));
     expect(await screen.findByDisplayValue(title)).toBeVisible();
-    expect(await screen.findByRole('button', { name: 'Сохранить изменения' })).toBeEnabled();
+    await expectEditableDraft();
     expect(request.mock.calls.map(([path]) => path)).toEqual([
       '/api/auth/me',
       csrf,
@@ -148,6 +158,7 @@ describe('изменение', () => {
       .mockResolvedValueOnce(Response.json(author))
       .mockResolvedValueOnce(Response.json({ ...draft, ...fields }));
     open(edit);
+    await screen.findByRole('button', { name: 'Опубликовать опрос' });
     change(await screen.findByDisplayValue(draft.title), '  Новый опрос  ');
     change(screen.getByDisplayValue(draft.description), '');
     click('Сохранить изменения');
@@ -188,6 +199,7 @@ describe('удаление и возврат', () => {
       .mockResolvedValueOnce(Response.json(author))
       .mockResolvedValueOnce(empty());
     open(edit);
+    await screen.findByRole('button', { name: 'Опубликовать опрос' });
     change(await screen.findByDisplayValue(draft.title), 'Несохранённое');
     click('Удалить опрос');
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining(draft.title));
@@ -218,7 +230,8 @@ describe('удаление и возврат', () => {
       .mockResolvedValueOnce(Response.json(author))
       .mockResolvedValueOnce(failure(500));
     open(edit);
-    fireEvent.click(await screen.findByRole('button', { name: 'Удалить опрос' }));
+    await screen.findByRole('button', { name: 'Опубликовать опрос' });
+    click('Удалить опрос');
     expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось подтвердить удаление');
     expect(screen.getByRole('button', { name: 'Удалить опрос' })).toBeEnabled();
     expect(request).toHaveBeenCalledTimes(5);
@@ -339,10 +352,12 @@ describe('аккаунт при записи', () => {
           account = other;
           return token();
         }
+        if (path === url + '/publication') return publication();
         if (path === url && !options?.method) return Response.json(draft);
         return failure(500);
       });
       open(method === 'POST' ? create : edit);
+      if (method !== 'POST') await screen.findByRole('button', { name: 'Опубликовать опрос' });
       change(await screen.findByLabelText('Название опроса'), 'Только для А');
       click(
         method === 'POST'

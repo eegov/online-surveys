@@ -1,7 +1,8 @@
+import { exactId, isLongId } from './longId';
 export type SurveyStatus = 'DRAFT' | 'PUBLISHED' | 'CLOSED';
 
 export interface SurveyPublication {
-  surveyId: number;
+  surveyId: number | string;
   status: SurveyStatus;
   publicId: string | null;
   publicPath: string | null;
@@ -69,8 +70,12 @@ function isValidPublicPath(value: unknown): value is string | null {
   return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//');
 }
 
-function isPositiveSafeId(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+async function publicationJson(response: Response): Promise<unknown> {
+  return JSON.parse(
+    await response.text(),
+    (key: string, value: unknown, context?: { source?: string }) =>
+      key === 'surveyId' && typeof value === 'number' ? exactId('id', value, context) : value,
+  );
 }
 
 function isValidPublicId(value: unknown): value is string | null {
@@ -92,7 +97,7 @@ function parsePublication(raw: unknown, expectedSurveyId?: string): SurveyPublic
   }
   const { surveyId, status, publicId, publicPath } = raw as Record<string, unknown>;
   if (
-    !isPositiveSafeId(surveyId) ||
+    !isLongId(surveyId) ||
     (expectedSurveyId !== undefined && String(surveyId) !== expectedSurveyId) ||
     !isValidStatus(status) ||
     !isValidPublicId(publicId) ||
@@ -166,7 +171,7 @@ export async function loadPublication(
     cache: 'no-store',
   });
   if (response.status !== 200) throw await readError(response, false);
-  return parsePublication(await response.json().catch(() => null), surveyId);
+  return parsePublication(await publicationJson(response).catch(() => null), surveyId);
 }
 
 async function readActionResult(
@@ -177,7 +182,7 @@ async function readActionResult(
 ): Promise<SurveyPublication> {
   let raw: unknown;
   try {
-    raw = await response.json();
+    raw = await publicationJson(response);
   } catch (error: unknown) {
     if (signal.aborted) throw error;
     throw new PublicationApiError('Ответ сервера потерян.', { uncertain: true });

@@ -65,7 +65,15 @@ function FilteredSurveys({ surveys }: Props) {
                     survey.title
                   )}
                 </th>
-                <td>{statusNames[survey.status]}</td>
+                <td>
+                  {survey.status === 'DRAFT' ? (
+                    statusNames[survey.status]
+                  ) : (
+                    <Link to={'/surveys/' + survey.id + '/publication'}>
+                      {statusNames[survey.status]}
+                    </Link>
+                  )}
+                </td>
                 <td>
                   <span aria-hidden="true">Завершённые прохождения</span>
                   {survey.completedCount}

@@ -342,8 +342,10 @@ function usePublication(props: SurveyPublicationSectionProps) {
   useEffect(() => () => onPublicationChange?.(null), [onPublicationChange]);
 
   useLayoutEffect(() => {
-    onGuardChange?.(lock);
-  }, [lock, onGuardChange]);
+    onGuardChange?.(
+      current.status === 'ready' || lock.published ? lock : { ...lock, unconfirmed: true },
+    );
+  }, [current.status, lock, onGuardChange]);
 
   function refresh() {
     if (busyRef.current || disabled) return;

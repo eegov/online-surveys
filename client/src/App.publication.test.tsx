@@ -1,0 +1,111 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, expect, it, vi } from 'vitest';
+import App from './App';
+
+const draft = { surveyId: 42, status: 'DRAFT', publicId: null, publicPath: null };
+const live = { surveyId: 42, status: 'PUBLISHED', publicId: 'demo', publicPath: '/s/demo' };
+const button = (name: string) => screen.getByRole('button', { name });
+const publish = 'Опубликовать опрос';
+const refresh = 'Обновить состояние';
+const title = () => screen.getByLabelText('Название опроса');
+function locked() {
+  expect(title()).toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Описание')).toHaveAttribute('readonly');
+  expect(button('Сохранить изменения')).toBeDisabled();
+  expect(button('Удалить опрос')).toBeDisabled();
+}
+
+afterEach(() => {
+  document.cookie = 'XSRF-TOKEN=; Max-Age=0; path=/';
+});
+
+async function setup(initial = Response.json(draft)) {
+  document.cookie = 'XSRF-TOKEN=test; path=/';
+  const actions = vi.fn<() => Promise<Response>>();
+  const status = vi.fn<() => Promise<Response>>().mockResolvedValueOnce(initial);
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) => {
+    if (path === '/api/auth/me') return Response.json({ id: 1, email: 'one@example.org' });
+    if (path === '/api/auth/csrf') return new Response(null, { status: 204 });
+    if (path === '/api/surveys/42')
+      return Response.json({ id: 42, title: 'Тема', description: null });
+    if (path === '/api/surveys/42/publication') return status();
+    return actions();
+  });
+  await act(async () => {
+    render(
+      <MemoryRouter initialEntries={['/surveys/42/edit']}>
+        <App />
+      </MemoryRouter>,
+    );
+  });
+  if (initial.ok) await screen.findByRole('button', { name: publish });
+  else await screen.findByRole('alert');
+  return { actions, status };
+}
+
+it('блокирует публикацию при вводе и правки во время публикации, закрытия и обновления', async () => {
+  const { actions, status } = await setup();
+  fireEvent.change(title(), { target: { value: 'Другая' } });
+  expect(button(publish)).toBeDisabled();
+  fireEvent.change(title(), { target: { value: 'Тема' } });
+  let finish!: (value: Response) => void;
+  actions.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  fireEvent.click(button(publish));
+  locked();
+  await act(async () => finish(Response.json(live)));
+  const close = await screen.findByRole('button', { name: 'Закрыть приём ответов' });
+  locked();
+  const closed = { ...live, status: 'CLOSED' };
+  actions.mockResolvedValueOnce(Response.json(closed));
+  fireEvent.click(close);
+  await screen.findByRole('button', { name: 'Открыть приём снова' });
+  locked();
+  status.mockResolvedValueOnce(Response.json(closed));
+  fireEvent.click(button(refresh));
+  locked();
+  await screen.findByRole('button', { name: 'Открыть приём снова' });
+  locked();
+});
+
+it('при 409 и сбое сверки запрещает запись до подтверждения черновика', async () => {
+  const { actions, status } = await setup();
+  actions.mockResolvedValueOnce(new Response(null, { status: 409 }));
+  status.mockRejectedValueOnce(new TypeError());
+  fireEvent.click(button(publish));
+  await screen.findByText(/Статус не подтверждён/);
+  locked();
+  expect(button(publish)).toBeDisabled();
+  status.mockResolvedValueOnce(Response.json(draft));
+  fireEvent.click(button(refresh));
+  await screen.findByRole('button', { name: publish });
+  expect(button('Сохранить изменения')).toBeEnabled();
+});
+
+it('закрывает редактор при потере доступа', async () => {
+  const { actions } = await setup();
+  actions.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  fireEvent.click(button(publish));
+  await screen.findByText('Опрос недоступен.');
+  expect(screen.queryByDisplayValue('Тема')).toBeNull();
+});
+
+it('после отказа 400 снова разрешает редактирование', async () => {
+  const { actions } = await setup();
+  actions.mockResolvedValueOnce(new Response(null, { status: 400 }));
+  fireEvent.click(button(publish));
+  await screen.findByRole('alert');
+  expect(button('Сохранить изменения')).toBeEnabled();
+});
+it('при недоступном статусе блокирует правки до успешной повторной загрузки', async () => {
+  const { status } = await setup(new Response(null, { status: 500 }));
+  locked();
+  status.mockResolvedValueOnce(Response.json(draft));
+  fireEvent.click(button('Повторить загрузку'));
+  await screen.findByRole('button', { name: publish });
+  expect(title()).not.toHaveAttribute('readonly');
+});

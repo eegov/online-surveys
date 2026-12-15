@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SubmitEvent } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { SessionExpiredError } from '../api/auth';
 import {
@@ -14,6 +14,8 @@ import styles from './DraftForm.module.css';
 interface Props {
   userId: number | string;
   draft?: Draft;
+  freezeFields?: boolean;
+  onStatusChange?: (status: { dirty: boolean; busy: boolean; error: boolean }) => void;
   onExpired: () => void;
 }
 
@@ -79,21 +81,23 @@ function useDraftAction({ draft, userId, onExpired }: Props) {
 
 function DraftActions({
   editing,
+  locked,
   pending,
   remove,
 }: {
   editing: boolean;
+  locked: boolean;
   pending: 'saving' | 'deleting' | null;
   remove: () => void;
 }) {
   return (
     <div className={styles.actions}>
-      <button type="submit" disabled={!!pending}>
+      <button type="submit" disabled={locked}>
         {pending === 'saving' ? 'Сохраняем…' : editing ? 'Сохранить изменения' : 'Создать черновик'}
       </button>
       {!pending && <Link to="/surveys">К списку опросов</Link>}
       {editing && (
-        <button className={styles.remove} type="button" disabled={!!pending} onClick={remove}>
+        <button className={styles.remove} type="button" disabled={locked} onClick={remove}>
           {pending === 'deleting' ? 'Удаляем…' : 'Удалить опрос'}
         </button>
       )}
@@ -101,14 +105,30 @@ function DraftActions({
   );
 }
 
-export function DraftForm({ draft, userId, onExpired }: Props) {
+function isDirty(form: HTMLFormElement, draft: Draft) {
+  const data = new FormData(form);
+  return data.get('title') !== draft.title || data.get('description') !== (draft.description ?? '');
+}
+export function DraftForm({
+  draft,
+  userId,
+  onExpired,
+  freezeFields = false,
+  onStatusChange,
+}: Props) {
   const { save, remove, pending, error } = useDraftAction({ draft, userId, onExpired });
   const titleInput = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState('');
 
+  const [dirty, setDirty] = useState(false);
+  const locked = !!pending || freezeFields;
+  useLayoutEffect(() => {
+    onStatusChange?.({ dirty, busy: !!pending, error: !!error });
+  }, [onStatusChange, dirty, pending, error]);
+
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (locked) return;
     const data = new FormData(event.currentTarget);
     const title = String(data.get('title')).trim();
     if (!title || Array.from(title).length > titleLimit) {
@@ -122,7 +142,16 @@ export function DraftForm({ draft, userId, onExpired }: Props) {
   }
 
   return (
-    <form className={styles.form} onSubmit={submit} aria-busy={!!pending} noValidate>
+    <form
+      onChange={(event) => {
+        if (!draft) return;
+        setDirty(isDirty(event.currentTarget, draft));
+      }}
+      className={styles.form}
+      onSubmit={submit}
+      aria-busy={!!pending}
+      noValidate
+    >
       <label htmlFor="title">Название опроса</label>
       <input
         id="title"
@@ -132,7 +161,7 @@ export function DraftForm({ draft, userId, onExpired }: Props) {
         defaultValue={draft?.title}
         aria-invalid={!!validation}
         aria-describedby={validation ? 'limit title-error' : 'limit'}
-        readOnly={!!pending}
+        readOnly={locked}
         onChange={() => setValidation('')}
       />
       <span id="limit">До {titleLimit} символов</span>
@@ -147,7 +176,7 @@ export function DraftForm({ draft, userId, onExpired }: Props) {
         name="description"
         rows={5}
         defaultValue={draft?.description ?? ''}
-        readOnly={!!pending}
+        readOnly={locked}
         aria-describedby="optional"
       />
       <span id="optional">Необязательно</span>
@@ -156,7 +185,7 @@ export function DraftForm({ draft, userId, onExpired }: Props) {
           {error}
         </p>
       )}
-      <DraftActions editing={!!draft} pending={pending} remove={remove} />
+      <DraftActions locked={locked} editing={!!draft} pending={pending} remove={remove} />
     </form>
   );
 }

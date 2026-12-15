@@ -311,7 +311,7 @@ it('отбрасывает запоздалый /me списка после по
   expect(request.mock.calls[4][1]?.headers).toMatchObject({ 'X-Expected-User-Id': '2' });
 });
 
-it('открывает только черновик и обновляет список после изменения и удаления', async () => {
+function mockDraftLifecycle() {
   const draft = { id: '9223372036854775807', title: 'Отзыв', status: 'DRAFT', completedCount: 0 };
   const userId = '9007199254740993';
   const account = () =>
@@ -321,6 +321,8 @@ it('открывает только черновик и обновляет сп�
   // Сервер передаёт Long числом даже за пределами безопасных целых JavaScript.
   const numeric = (data: unknown) =>
     new Response(JSON.stringify(data).replace(JSON.stringify(draft.id), draft.id));
+  const publication = () =>
+    numeric({ surveyId: draft.id, status: 'DRAFT', publicId: null, publicPath: null });
   const changed = { ...draft, title: 'Отзыв о курсе' };
   const closed = { ...survey, id: '8', title: 'Итоги', status: 'CLOSED' };
   const url = list + '/' + draft.id;
@@ -332,22 +334,29 @@ it('открывает только черновик и обновляет сп�
     .mockResolvedValueOnce(account())
     .mockResolvedValueOnce(numeric([survey, draft, closed]))
     .mockResolvedValueOnce(numeric({ ...draft, description: null }))
+    .mockResolvedValueOnce(publication())
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(account())
     .mockResolvedValueOnce(numeric({ ...changed, description: null }))
     .mockResolvedValueOnce(numeric([survey, changed, closed]))
     .mockResolvedValueOnce(numeric({ ...changed, description: null }))
+    .mockResolvedValueOnce(publication())
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(account())
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(numeric([survey, closed]));
 
+  return { draft, changed, closed, request, confirm, userId, url, csrf };
+}
+it('открывает только черновик и обновляет список после изменения и удаления', async () => {
+  const { draft, changed, closed, request, confirm, userId, url, csrf } = mockDraftLifecycle();
   openSurveys();
   const table = await screen.findByRole('table', { name: 'Опросы автора' });
-  const link = within(table).getByRole('link');
+  const link = within(table).getByRole('link', { name: draft.title });
   expect(link).toHaveAccessibleName(draft.title);
   expect(link).toHaveAttribute('href', '/surveys/' + draft.id + '/edit');
   fireEvent.click(link);
+  await screen.findByRole('button', { name: 'Опубликовать опрос' });
   fireEvent.change(await screen.findByDisplayValue(draft.title), {
     target: { value: changed.title },
   });
@@ -359,6 +368,7 @@ it('открывает только черновик и обновляет сп�
     JSON.stringify({ title: changed.title, description: null }),
   );
   fireEvent.click(updated);
+  await screen.findByRole('button', { name: 'Опубликовать опрос' });
   fireEvent.click(await screen.findByRole('button', { name: 'Удалить опрос' }));
   expect(confirm).toHaveBeenCalledWith(expect.stringContaining(changed.title));
 
@@ -369,7 +379,15 @@ it('открывает только черновик и обновляет сп�
       'X-Expected-User-Id': userId,
     });
   }
-  expect(within(remaining).queryByRole('link')).not.toBeInTheDocument();
+  expect(within(remaining).queryByRole('link', { name: changed.title })).not.toBeInTheDocument();
+  expect(within(remaining).getByRole('link', { name: 'Закрыт' })).toHaveAttribute(
+    'href',
+    '/surveys/8/publication',
+  );
+  expect(within(remaining).getByRole('link', { name: 'Опубликован' })).toHaveAttribute(
+    'href',
+    '/surveys/' + survey.id + '/publication',
+  );
   expect(within(remaining).queryByText(changed.title)).not.toBeInTheDocument();
   expect(within(remaining).getByText(survey.title)).toBeVisible();
   expect(within(remaining).getByText(closed.title)).toBeVisible();
@@ -377,11 +395,13 @@ it('открывает только черновик и обновляет сп�
     ['GET', me],
     ['GET', list],
     ['GET', url],
+    ['GET', url + '/publication'],
     ['GET', csrf],
     ['GET', me],
     ['PATCH', url],
     ['GET', list],
     ['GET', url],
+    ['GET', url + '/publication'],
     ['GET', csrf],
     ['GET', me],
     ['DELETE', url],
