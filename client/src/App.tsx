@@ -3,6 +3,7 @@ import { Navigate, Outlet, Route, Routes } from 'react-router';
 import { Layout } from './components/Layout';
 import { AuthPage } from './pages/AuthPage';
 import { HomePage, NotFoundPage, SurveysPage } from './pages/pages';
+import { SurveyPublicationPage } from './pages/SurveyPublicationPage';
 import { useSession, type Session } from './useSession';
 
 function LoginRoute({ session, checkSession }: { session: Session; checkSession: () => void }) {
@@ -35,6 +36,16 @@ export default function App() {
           <Route
             path="surveys"
             element={signedIn ? <SurveysPage /> : <Navigate to="/login" replace />}
+          />
+          <Route
+            path="surveys/:id/publication"
+            element={
+              signedIn ? (
+                <SurveyPublicationPage key={session.user.id} onExpired={onLogout} />
+              ) : (
+                <Navigate to="/login" replace />
+              )
+            }
           />
           <Route
             path="register"
