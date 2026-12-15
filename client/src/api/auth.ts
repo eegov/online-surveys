@@ -60,7 +60,7 @@ export class SessionExpiredError extends AuthError {
 }
 
 export async function csrfToken(signal?: AbortSignal) {
-  const response = await fetch(`${base}/csrf`, { cache: 'no-store', ...(signal && { signal }) });
+  const response = await fetch(`${base}/csrf`, { signal, cache: 'no-store' });
   if (response.status === 401) throw new SessionExpiredError();
   if (response.status !== 204) throw await responseError(response);
 

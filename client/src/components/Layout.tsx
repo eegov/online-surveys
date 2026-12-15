@@ -11,7 +11,8 @@ interface Props {
 }
 
 function SessionNotice({ session, retry, recheck }: Omit<Props, 'onLogout'>) {
-  const account = session.kind === 'authenticated' ? session.account : undefined;
+  const account =
+    session.kind === 'authenticated' || session.kind === 'guest' ? session.account : undefined;
   if (session.kind === 'checking' || account === 'pending') {
     return <p role="status">Проверяем сессию…</p>;
   }
@@ -32,7 +33,8 @@ export function Layout({ session, retry, recheck, onLogout }: Props) {
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState('');
   // Пока аккаунт не подтверждён, страница смонтирована, но скрыта и недоступна для действий.
-  const unconfirmed = session.kind === 'authenticated' && session.account !== undefined;
+  const unconfirmed =
+    (session.kind === 'authenticated' || session.kind === 'guest') && session.account !== undefined;
   const confirmed = session.kind === 'authenticated' && !unconfirmed;
 
   async function signOut() {

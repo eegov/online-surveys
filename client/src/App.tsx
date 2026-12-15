@@ -13,10 +13,13 @@ import {
   Route,
   Routes,
   useLocation,
+  useMatch,
   UNSAFE_NavigationContext,
 } from 'react-router';
 import { SurveyEditorPage } from './pages/SurveyEditorPage';
 import { Layout } from './components/Layout';
+import { ResponsePage } from './pages/ResponsePage';
+import { ResultsPage } from './pages/ResultsPage';
 import { AuthPage } from './pages/AuthPage';
 import { HomePage, NotFoundPage } from './pages/pages';
 import { SurveyPublicationPage } from './pages/SurveyPublicationPage';
@@ -119,21 +122,49 @@ function LoginRoute({ session, checkSession }: { session: Session; checkSession:
 }
 
 export default function App() {
-  const { session, checkSession, onLogout, onUnauthorized, recheckSession } = useSession();
+  const publicForm = !!useMatch('/s/:publicId');
+  const { session, checkSession, onLogout, onUnauthorized, recheckSession } =
+    useSession(publicForm);
   const leaveMessageRef = useRef<string | null>(null);
   const signedIn = session.kind === 'authenticated';
   const ready = signedIn || session.kind === 'guest';
-  const editor = signedIn ? (
-    <SurveyEditorPage
-      leaveMessageRef={leaveMessageRef}
-      key={session.user.id}
-      userId={session.user.id}
-      onExpired={onLogout}
-      onAccessLost={recheckSession}
-    />
-  ) : (
-    <Navigate to="/login" replace />
-  );
+  const login = <Navigate to="/login" replace />;
+  const userId = signedIn ? session.user.id : undefined;
+  const editor =
+    userId === undefined ? (
+      login
+    ) : (
+      <SurveyEditorPage
+        leaveMessageRef={leaveMessageRef}
+        key={userId}
+        userId={userId}
+        onExpired={onLogout}
+        onAccessLost={recheckSession}
+      />
+    );
+  const publication =
+    userId === undefined ? (
+      login
+    ) : (
+      <SurveyPublicationPage key={userId} onExpired={onLogout} onAccessLost={recheckSession} />
+    );
+  const list =
+    userId === undefined ? (
+      login
+    ) : (
+      <SurveysPage
+        key={userId}
+        userId={userId}
+        checkSession={checkSession}
+        onUnauthorized={onUnauthorized}
+      />
+    );
+  const results =
+    userId === undefined ? (
+      login
+    ) : (
+      <ResultsPage userId={userId} onExpired={onLogout} checkSession={checkSession} />
+    );
 
   return (
     <GuardedNavigation leaveMessageRef={leaveMessageRef}>
@@ -154,41 +185,16 @@ export default function App() {
             element={<LoginRoute session={session} checkSession={checkSession} />}
           />
           <Route element={ready ? <Outlet /> : <></>}>
-            <Route
-              path="surveys"
-              element={
-                signedIn ? (
-                  <SurveysPage
-                    key={session.user.id}
-                    userId={session.user.id}
-                    checkSession={checkSession}
-                    onUnauthorized={onUnauthorized}
-                  />
-                ) : (
-                  <Navigate to="/login" replace />
-                )
-              }
-            />
+            <Route path="s/:publicId" element={<ResponsePage sessionId={userId} />} />
             <Route
               path="register"
               element={signedIn ? <Navigate to="/surveys" replace /> : <AuthPage mode="register" />}
             />
-            <Route
-              path="surveys/:id/publication"
-              element={
-                signedIn ? (
-                  <SurveyPublicationPage
-                    key={session.user.id}
-                    onExpired={onLogout}
-                    onAccessLost={recheckSession}
-                  />
-                ) : (
-                  <Navigate to="/login" replace />
-                )
-              }
-            />
+            <Route path="surveys" element={list} />
             <Route path="surveys/new" element={editor} />
             <Route path="surveys/:id/edit" element={editor} />
+            <Route path="surveys/:id/publication" element={publication} />
+            <Route path="surveys/:id/results" element={results} />
           </Route>
           <Route path="*" element={<NotFoundPage />} />
         </Route>

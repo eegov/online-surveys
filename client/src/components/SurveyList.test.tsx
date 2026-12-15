@@ -27,7 +27,7 @@ describe('список опросов автора', () => {
     for (const [index, status] of ['Черновик', 'Опубликован', 'Закрыт'].entries()) {
       const survey = surveys[index];
       const row = within(table).getByRole('row', {
-        name: `${survey.title} ${status} ${survey.completedCount}`,
+        name: `${survey.title} ${status} ${survey.completedCount} Результаты опроса «${survey.title}»`,
       });
       expect(within(row).getByRole('rowheader')).toHaveTextContent(survey.title);
     }
@@ -61,7 +61,11 @@ describe('список опросов автора', () => {
     rerender(
       <SurveyList surveys={[{ ...surveys[1], title: 'Новое расписание', completedCount: 13 }]} />,
     );
-    expect(screen.getByRole('row', { name: 'Новое расписание Опубликован 13' })).toBeVisible();
+    expect(
+      screen.getByRole('row', {
+        name: 'Новое расписание Опубликован 13 Результаты опроса «Новое расписание»',
+      }),
+    ).toBeVisible();
     rerender(<SurveyList surveys={[]} />);
     expect(screen.queryByText('Новое расписание')).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('У вас пока нет опросов');

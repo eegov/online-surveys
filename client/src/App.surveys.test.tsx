@@ -43,7 +43,11 @@ describe('кабинет автора', () => {
       headers: { 'X-Expected-User-Id': '1' },
     });
     finish(Response.json([survey]));
-    expect(await screen.findByRole('row', { name: 'Расписание Опубликован 12' })).toBeVisible();
+    expect(
+      await screen.findByRole('row', {
+        name: 'Расписание Опубликован 12 Результаты опроса «Расписание»',
+      }),
+    ).toBeVisible();
     fireEvent.change(screen.getByLabelText('Состояние опроса'), { target: { value: 'DRAFT' } });
     expect(screen.getByRole('status')).toHaveTextContent('Нет опросов с таким состоянием');
     expect(request.mock.calls.map(([url]) => url)).toEqual([me, list]);
@@ -311,6 +315,84 @@ it('отбрасывает запоздалый /me списка после по
   expect(request.mock.calls[4][1]?.headers).toMatchObject({ 'X-Expected-User-Id': '2' });
 });
 
+it('из списка открывает результаты и возвращается с точным ID автора', async () => {
+  const id = '9007199254740993';
+  const exact = () =>
+    new Response('{"id":9007199254740993,"email":"one@example.org"}', {
+      headers: { 'X-User-Id': id },
+    });
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(exact())
+    .mockResolvedValueOnce(
+      new Response(
+        '[{"id":9007199254740995,"title":"Расписание","status":"PUBLISHED","completedCount":12}]',
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ title: survey.title, completedCount: 12, questions: [] }),
+    )
+    .mockResolvedValueOnce(exact())
+    .mockResolvedValueOnce(
+      new Response(
+        '[{"id":9007199254740995,"title":"Расписание","status":"PUBLISHED","completedCount":12}]',
+      ),
+    );
+  openSurveys();
+  const link = await screen.findByRole('link', { name: 'Результаты опроса «Расписание»' });
+  expect(link).toHaveAttribute('href', '/surveys/9007199254740995/results');
+  fireEvent.click(link);
+  expect(
+    await screen.findByRole('heading', { name: 'Результаты опроса «Расписание»' }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('link', { name: 'К списку опросов' }));
+  expect(await screen.findByRole('table')).toBeVisible();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    me,
+    list,
+    '/api/surveys/9007199254740995/results',
+    me,
+    list,
+  ]);
+  for (const index of [1, 2, 4])
+    expect(new Headers(request.mock.calls[index][1]?.headers).get('X-Expected-User-Id')).toBe(id);
+});
+
+it('при несовпадении X-User-Id в контрольном /me скрывает результаты', async () => {
+  const exact = (id: string) =>
+    new Response('{"id":9007199254740993,"email":"one@example.org"}', {
+      headers: { 'X-User-Id': id },
+    });
+  vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(exact('9007199254740993'))
+    .mockResolvedValueOnce(
+      Response.json({ title: 'Чужие данные', completedCount: 12, questions: [] }),
+    )
+    .mockResolvedValueOnce(exact('9007199254740992'));
+  render(
+    <MemoryRouter initialEntries={['/surveys/9007199254740995/results']}>
+      <App />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить результаты');
+  expect(document.body).not.toHaveTextContent('Чужие данные');
+});
+
+function checkLinks(table: HTMLElement, rows: { id: string; title: string; status: string }[]) {
+  const links = within(table).getAllByRole('link');
+  expect(links).toHaveLength(rows.length * 2);
+  for (const row of rows) {
+    const result = within(table).getByRole('link', {
+      name: 'Результаты опроса «' + row.title + '»',
+    });
+    expect(result).toHaveAttribute('href', '/surveys/' + row.id + '/results');
+    const editor = within(table).queryByRole('link', { name: row.title });
+    if (row.status === 'DRAFT')
+      expect(editor).toHaveAttribute('href', '/surveys/' + row.id + '/edit');
+    else expect(editor).toBeNull();
+  }
+}
+
 function mockDraftLifecycle() {
   const draft = { id: '9223372036854775807', title: 'Отзыв', status: 'DRAFT', completedCount: 0 };
   const userId = '9007199254740993';
@@ -354,6 +436,7 @@ it('открывает только черновик и обновляет сп�
   const { draft, changed, closed, request, confirm, userId, url, csrf } = mockDraftLifecycle();
   openSurveys();
   const table = await screen.findByRole('table', { name: 'Опросы автора' });
+  checkLinks(table, [survey, draft, closed]);
   const link = within(table).getByRole('link', { name: draft.title });
   expect(link).toHaveAccessibleName(draft.title);
   expect(link).toHaveAttribute('href', '/surveys/' + draft.id + '/edit');
@@ -365,6 +448,7 @@ it('открывает только черновик и обновляет сп�
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
 
   const updated = await screen.findByRole('link', { name: changed.title });
+  checkLinks(screen.getByRole('table', { name: 'Опросы автора' }), [survey, changed, closed]);
   expect(screen.queryByText(draft.title)).not.toBeInTheDocument();
   expect(request.mock.calls.find(([, init]) => init?.method === 'PATCH')?.[1]?.body).toBe(
     JSON.stringify({ title: changed.title, description: null }),
@@ -381,6 +465,7 @@ it('открывает только черновик и обновляет сп�
       'X-Expected-User-Id': userId,
     });
   }
+  checkLinks(remaining, [survey, closed]);
   expect(within(remaining).queryByRole('link', { name: changed.title })).not.toBeInTheDocument();
   expect(within(remaining).getByRole('link', { name: 'Закрыт' })).toHaveAttribute(
     'href',

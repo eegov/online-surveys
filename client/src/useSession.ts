@@ -4,7 +4,7 @@ import { currentUser, type User } from './api/auth';
 export type Session =
   | { kind: 'checking'; rechecking?: boolean }
   | { kind: 'error' }
-  | { kind: 'guest' }
+  | { kind: 'guest'; account?: AccountCheck }
   | { kind: 'authenticated'; user: User; rechecked?: boolean; account?: AccountCheck };
 
 /**
@@ -14,22 +14,34 @@ export type Session =
 export type AccountCheck = 'pending' | 'failed';
 
 /** Подписка на уход со вкладки и возврат на неё, пока активна сессия автора. */
-function useTabReturn(active: boolean, onVisible: () => void, onHidden: () => void) {
+function useTabReturn(
+  publicForm: boolean,
+  active: boolean,
+  onVisible: () => void,
+  onHidden: () => void,
+) {
   useEffect(() => {
     if (!active) return;
+    let subscribed = true;
     const onReturn = () => {
       if (document.visibilityState === 'hidden') onHidden();
       // После всех обработчиков этого события: если страница (список #24) уже начала
       // полную проверку, фоновая её не дублирует независимо от порядка подписок.
-      else queueMicrotask(onVisible);
+      else if (publicForm) onVisible();
+      else
+        queueMicrotask(() => {
+          if (subscribed && document.visibilityState !== 'hidden') onVisible();
+        });
     };
+    if (document.visibilityState === 'hidden') onHidden();
     window.addEventListener('focus', onReturn);
     document.addEventListener('visibilitychange', onReturn);
     return () => {
+      subscribed = false;
       window.removeEventListener('focus', onReturn);
       document.removeEventListener('visibilitychange', onReturn);
     };
-  }, [active, onVisible, onHidden]);
+  }, [publicForm, active, onVisible, onHidden]);
 }
 
 /** Тот же аккаунт сохраняет объект пользователя и ключ страницы, другой даёт новую сессию. */
@@ -39,15 +51,13 @@ function confirmAccount(prev: Session, user: User): Session {
     : { kind: 'authenticated', user };
 }
 
-export function useSession() {
+export function useSession(publicForm: boolean) {
   const [session, setSession] = useState<Session>({ kind: 'checking' });
   const recheckRef = useRef<AbortController | null>(null);
   // Полная проверка (checking) уже идёт: фоновая перепроверка её не дублирует.
   const fullCheckRef = useRef(true);
 
   useFullCheck(session, setSession, fullCheckRef);
-
-  useEffect(() => () => recheckRef.current?.abort(), []);
 
   const checkSession = useCallback(() => {
     recheckRef.current?.abort();
@@ -75,15 +85,16 @@ export function useSession() {
     setSession({ kind: 'guest' });
   }, []);
 
-  const markAccount = useCallback((account: AccountCheck) => {
+  const markAccount = useCallback((account: AccountCheck | undefined) => {
     setSession((prev) =>
-      prev.kind === 'authenticated' && prev.account !== account ? { ...prev, account } : prev,
+      (prev.kind === 'authenticated' || prev.kind === 'guest') && prev.account !== account
+        ? { ...prev, account }
+        : prev,
     );
   }, []);
 
   const recheckSession = useCallback(() => {
-    if (fullCheckRef.current) return;
-    recheckRef.current?.abort();
+    if (fullCheckRef.current || (recheckRef.current && !recheckRef.current.signal.aborted)) return;
     const controller = new AbortController();
     recheckRef.current = controller;
     // Скрываем страницу до ответа: в другой вкладке мог войти другой пользователь.
@@ -100,6 +111,9 @@ export function useSession() {
       .catch(() => {
         // Аккаунт не подтверждён: страница остаётся скрытой до успешного повтора.
         if (!controller.signal.aborted) markAccount('failed');
+      })
+      .finally(() => {
+        if (recheckRef.current === controller) recheckRef.current = null;
       });
   }, [markAccount]);
 
@@ -112,7 +126,21 @@ export function useSession() {
     markAccount('pending');
   }, [markAccount]);
 
-  useTabReturn(session.kind === 'authenticated', recheckSession, hideAccount);
+  useEffect(
+    () => () => {
+      recheckRef.current?.abort();
+      recheckRef.current = null;
+      markAccount(undefined);
+    },
+    [publicForm, markAccount],
+  );
+
+  useTabReturn(
+    publicForm,
+    session.kind === 'authenticated' || (publicForm && session.kind === 'guest'),
+    recheckSession,
+    hideAccount,
+  );
 
   return { session, checkSession, onLogout, onUnauthorized, recheckSession };
 }
