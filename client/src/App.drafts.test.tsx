@@ -78,7 +78,7 @@ describe('создание черновика', () => {
       finish = resolve;
     });
     const title = '😀'.repeat(200);
-    const fields = { title, description: '  О курсе  ' };
+    const fields = { title, description: '  О курсе  ', accessMode: 'OPEN' };
     const saved = { ...draft, ...fields, createdAt: '2026-12-15' };
     const request = signedIn()
       .mockImplementationOnce(token)
@@ -155,6 +155,31 @@ describe('создание черновика', () => {
 });
 
 describe('изменение', () => {
+  it('показывает сохранённый режим и отправляет смену доступа', async () => {
+    const request = signedIn()
+      .mockResolvedValueOnce(Response.json({ ...draft, accessMode: 'AUTHENTICATED' }))
+      .mockImplementationOnce(token)
+      .mockResolvedValueOnce(Response.json(author))
+      .mockResolvedValueOnce(Response.json({ ...draft, accessMode: 'OPEN' }));
+    open(edit);
+    expect(await screen.findByRole('radio', { name: 'Только для авторизованных' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: 'Открытый' }));
+    click('Сохранить изменения');
+    expect(screen.getByRole('radio', { name: 'Открытый' })).toBeDisabled();
+    await screen.findByRole('heading', { name: 'Мои опросы' });
+    expect(request).toHaveBeenLastCalledWith(
+      url,
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: draft.title,
+          description: draft.description,
+          accessMode: 'OPEN',
+        }),
+      }),
+    );
+  });
+
   it('по прямому адресу читает черновик, очищает описание и сохраняет оба поля', async () => {
     const fields = { title: 'Новый опрос', description: null };
     const request = signedIn()
@@ -357,6 +382,7 @@ describe('ошибки редактора', () => {
   it.each([
     { ...draft, id: '2' },
     { ...draft, description: 12 },
+    { ...draft, accessMode: 'UNKNOWN' },
     { ...draft, id: Number.MAX_SAFE_INTEGER + 1 },
     { ...draft, title: ' ' },
   ])('не показывает ошибочные данные черновика #%#', async (data) => {
@@ -491,7 +517,9 @@ describe('совместный редактор: загрузка вопросо
       .mockResolvedValueOnce(Response.json(draft))
       .mockImplementationOnce(token)
       .mockResolvedValueOnce(Response.json(author))
-      .mockResolvedValueOnce(Response.json({ ...draft, title: 'Обновлённый' }))
+      .mockResolvedValueOnce(
+        Response.json({ ...draft, title: 'Обновлённый', accessMode: 'AUTHENTICATED' }),
+      )
       .mockImplementationOnce(token)
       .mockResolvedValueOnce(Response.json(created, { status: 201 }));
 
@@ -508,6 +536,8 @@ describe('совместный редактор: загрузка вопросо
       await screen.findByText('Название и описание сохранены. Сохраните вопросы перед выходом.'),
     ).toBeVisible();
     expect(screen.getByDisplayValue('Вопрос опроса')).toBeVisible();
+    // В другой вкладке режим изменился до сохранения названия.
+    expect(screen.getByRole('radio', { name: 'Только для авторизованных' })).toBeChecked();
     expect(screen.queryByRole('heading', { name: 'Мои опросы' })).not.toBeInTheDocument();
 
     click('Сохранить вопросы');

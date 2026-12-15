@@ -9,6 +9,7 @@ import {
   type Draft,
   type DraftFields,
 } from '../api/drafts';
+import { AccessModeField, type AccessMode } from './AccessModeField';
 import styles from './DraftForm.module.css';
 
 export interface DraftFormStatus {
@@ -24,6 +25,7 @@ interface Props {
   stayOnSave?: boolean;
   blockActions?: boolean;
   freezeFields?: boolean;
+  settingsLocked?: boolean;
   allowDelete?: boolean;
   onSaved?: (draft: Draft) => void;
   onBusyChange?: (busy: boolean) => void;
@@ -223,28 +225,56 @@ function useDraftStatusReporter(
   draft: Draft | undefined,
   titleValue: string,
   descriptionValue: string,
+  accessMode: AccessMode,
   busy: boolean,
   error: boolean,
   onStatusChange?: (status: DraftFormStatus) => void,
 ) {
-  const dirty = isDraftDirty(draft, titleValue, descriptionValue);
+  const dirty =
+    isDraftDirty(draft, titleValue, descriptionValue) ||
+    accessMode !== (draft?.accessMode ?? 'OPEN');
   useEffect(() => {
     onStatusChange?.({ dirty, busy, error });
   }, [dirty, busy, error, onStatusChange]);
   useEffect(() => () => onStatusChange?.({ dirty: false, busy: false }), [onStatusChange]);
 }
 
+function useDraftSettings(props: Props) {
+  const initialMode = props.draft?.accessMode ?? 'OPEN';
+  const [selectedMode, setAccessMode] = useState<AccessMode>(initialMode);
+  const accessMode = props.settingsLocked ? initialMode : selectedMode;
+  const actions = useDraftAction({
+    ...props,
+    onSaved(saved) {
+      setAccessMode(saved.accessMode ?? 'OPEN');
+      props.onSaved?.(saved);
+    },
+  });
+  const modeUpdate = props.draft && accessMode === initialMode ? undefined : accessMode;
+  return { ...actions, accessMode, setAccessMode, modeUpdate };
+}
+
 export function DraftForm(props: Props) {
   const { draft, onStatusChange } = props;
   const blockActions = Boolean(props.blockActions);
-  const { save, remove, pending, error, notice, clearNotice } = useDraftAction(props);
+  const settings = useDraftSettings(props);
+  const { save, remove, pending, error, notice, clearNotice } = settings;
+  const { accessMode, setAccessMode, modeUpdate } = settings;
   const titleInput = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState('');
   const [titleValue, setTitleValue] = useState(draft?.title ?? '');
   const [descriptionValue, setDescriptionValue] = useState(draft?.description ?? '');
 
   const busy = pending !== null;
-  useDraftStatusReporter(draft, titleValue, descriptionValue, busy, !!error, onStatusChange);
+  useDraftStatusReporter(
+    draft,
+    titleValue,
+    descriptionValue,
+    accessMode,
+    busy,
+    !!error,
+    onStatusChange,
+  );
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -259,7 +289,11 @@ export function DraftForm(props: Props) {
     }
     setValidation('');
     const description = String(data.get('description'));
-    save({ title, description: description || null });
+    save({
+      title,
+      description: description || null,
+      accessMode: modeUpdate,
+    });
   }
 
   return (
@@ -276,6 +310,14 @@ export function DraftForm(props: Props) {
         }}
         onDescriptionChange={(value) => {
           setDescriptionValue(value);
+          clearNotice();
+        }}
+      />
+      <AccessModeField
+        value={accessMode}
+        disabled={busy || blockActions || props.settingsLocked}
+        onChange={(value) => {
+          setAccessMode(value);
           clearNotice();
         }}
       />

@@ -9,12 +9,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Создание черновика, чтение и изменение названия и описания опроса и удаление черновика его автором.
+ * Автор управляет черновиком и может менять название и описание опроса после публикации.
  *
  * <p>Идентификатор автора передаёт вызывающий слой, которому он известен достоверно (например, из сессии
  * вошедшего пользователя); сервис ему доверяет и сам вход не проверяет. Опрос другого автора не отличается
  * от несуществующего: {@link SurveyNotFoundException}. Название и описание автор читает и меняет в любом
- * состоянии опроса, в том числе после публикации и прохождений; состояние, режим доступа, лимит и публичный
+ * состоянии опроса, и после публикации. В опубликованном опросе режим доступа, лимит и публичный
  * идентификатор при этом не меняются. Удалить можно только черновик: {@link SurveyNotDraftException}.
  * Состав вопросов и вариантов меняет {@link SurveyQuestionService}, тоже только у черновика.
  */
@@ -36,10 +36,17 @@ public class SurveyDraftService {
     }
 
     public SurveyDraft create(Long authorId, String title, String description) {
+        return create(authorId, title, description, null);
+    }
+
+    public SurveyDraft create(Long authorId, String title, String description, AccessMode accessMode) {
         User author = users.findById(authorId)
                 .orElseThrow(() -> new IllegalArgumentException("Автор не найден: " + authorId));
         Survey survey = new Survey(author, validTitle(title));
         survey.setDescription(normalizedDescription(description));
+        if (accessMode != null) {
+            survey.setAccessMode(accessMode);
+        }
         Survey saved = surveys.saveAndFlush(survey);
         // Время создания перечитывается из базы: PostgreSQL хранит его с точностью до микросекунд.
         entityManager.refresh(saved);
@@ -56,9 +63,19 @@ public class SurveyDraftService {
      * поэтому одновременная публикация или закрытие не откатываются устаревшим состоянием из этой транзакции.
      */
     public SurveyDraft update(Long authorId, Long surveyId, String title, String description) {
+        return update(authorId, surveyId, title, description, null);
+    }
+
+    public SurveyDraft update(Long authorId, Long surveyId, String title, String description, AccessMode accessMode) {
         Survey survey = ownSurvey(authorId, surveyId, LockModeType.PESSIMISTIC_WRITE);
+        if (survey.getStatus() != SurveyStatus.DRAFT && accessMode != null && accessMode != survey.getAccessMode()) {
+            throw new SurveySettingsLockedException();
+        }
         survey.setTitle(validTitle(title));
         survey.setDescription(normalizedDescription(description));
+        if (accessMode != null) {
+            survey.setAccessMode(accessMode);
+        }
         return SurveyDraft.of(surveys.saveAndFlush(survey));
     }
 

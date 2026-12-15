@@ -37,6 +37,12 @@ public class SurveyDraftExceptionHandler {
         return new ErrorResponse("VALIDATION_ERROR", e.getMessage());
     }
 
+    @ExceptionHandler(SurveySettingsLockedException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponse settingsLocked() {
+        return new ErrorResponse("SURVEY_SETTINGS_LOCKED", "Настройки доступа можно менять только у черновика");
+    }
+
     @ExceptionHandler(SurveyNotDraftException.class)
     @ResponseStatus(HttpStatus.CONFLICT)
     public ErrorResponse notDraft() {

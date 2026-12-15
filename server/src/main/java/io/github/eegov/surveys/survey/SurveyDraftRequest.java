@@ -7,6 +7,18 @@ package io.github.eegov.surveys.survey;
  *
  * @param title       название опроса
  * @param description описание опроса (может быть {@code null} или пустым)
+ * @param accessMode режим доступа, при отсутствии остаётся прежним
  */
-public record SurveyDraftRequest(String title, String description) {
+public record SurveyDraftRequest(String title, String description, String accessMode) {
+
+    AccessMode requestedMode() {
+        if (accessMode == null) {
+            return null;
+        }
+        try {
+            return AccessMode.valueOf(accessMode);
+        } catch (IllegalArgumentException ex) {
+            throw new InvalidSurveyException("Неизвестный режим доступа");
+        }
+    }
 }
