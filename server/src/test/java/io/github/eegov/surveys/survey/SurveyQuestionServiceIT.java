@@ -362,6 +362,28 @@ class SurveyQuestionServiceIT {
         assertThat(rows(OPTION_ROWS, question)).containsExactly("1:Нет", "2:Конечно");
     }
 
+    /** Опрос, который удалили, пока правка ждала блокировку, отвечает как несуществующий. */
+    @Test
+    void surveyDeletedWhileWaitingForLockIsReportedAsMissing() throws Exception {
+        Long survey = draftOf(alice);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> edit = new TransactionTemplate(transactionManager).execute(status -> {
+                lockSurveyRow(survey);
+                Future<?> waiting = executor.submit(() -> service.addQuestion(alice.getId(), survey,
+                        QuestionType.SINGLE_CHOICE, "Вопрос", List.of("Да")));
+                awaitWaitingForLock();
+                jdbcTemplate.update("delete from survey where id = ?", survey);
+                return waiting;
+            });
+            assertThatThrownBy(() -> edit.get(WAIT_MILLIS, TimeUnit.MILLISECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(SurveyContentNotFoundException.class);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
     /** Чужой опрос отклоняется сразу и не ждёт, пока владелец закончит правку. */
     @Test
     void anotherAuthorDoesNotWaitForOwnersLock() throws Exception {

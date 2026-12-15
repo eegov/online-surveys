@@ -1,6 +1,7 @@
 package io.github.eegov.surveys.survey;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.LockModeType;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -173,7 +174,11 @@ public class SurveyQuestionService {
             throw new SurveyContentNotFoundException(SURVEY, surveyId);
         }
         if (lock != LockModeType.NONE) {
-            entityManager.refresh(survey, lock);
+            try {
+                entityManager.refresh(survey, lock);
+            } catch (EntityNotFoundException deletedMeanwhile) {
+                throw new SurveyContentNotFoundException(SURVEY, surveyId);
+            }
         }
         if (survey.getStatus() != SurveyStatus.DRAFT) {
             throw new SurveyContentLockedException(surveyId, survey.getStatus());
