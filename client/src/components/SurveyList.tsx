@@ -68,7 +68,14 @@ function FilteredSurveys({ surveys }: Props) {
                 <td>{statusNames[survey.status]}</td>
                 <td>
                   <span aria-hidden="true">Завершённые прохождения</span>
-                  {survey.completedCount}
+                  {survey.completedCount}{' '}
+                  <Link
+                    className={styles.results}
+                    to={'/surveys/' + survey.id + '/results'}
+                    aria-label={'Результаты опроса «' + survey.title + '»'}
+                  >
+                    Результаты
+                  </Link>
                 </td>
               </tr>
             ))}
