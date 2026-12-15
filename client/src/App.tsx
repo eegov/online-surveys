@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Navigate, Outlet, Route, Routes } from 'react-router';
 import { Layout } from './components/Layout';
+import { ResponsePage } from './pages/ResponsePage';
 import { AuthPage } from './pages/AuthPage';
 import { HomePage, NotFoundPage, SurveysPage } from './pages/pages';
 import { useSession, type Session } from './useSession';
@@ -32,6 +33,10 @@ export default function App() {
           element={<LoginRoute session={session} checkSession={checkSession} />}
         />
         <Route element={ready ? <Outlet /> : <></>}>
+          <Route
+            path="s/:publicId"
+            element={<ResponsePage sessionId={signedIn ? session.user.id : undefined} />}
+          />
           <Route
             path="surveys"
             element={signedIn ? <SurveysPage /> : <Navigate to="/login" replace />}

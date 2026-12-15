@@ -173,7 +173,7 @@ function Questionnaire({ survey, onSubmit }: ResponseFormProps) {
   return (
     <form noValidate onSubmit={submit}>
       {survey.description && <p className={styles.description}>{survey.description}</p>}
-      <fieldset disabled={pending} className={styles.questions}>
+      <fieldset disabled={pending || state === 'failed'} className={styles.questions}>
         {survey.questions.map((question, index) => (
           <ResponseField
             key={question.id}
@@ -194,7 +194,7 @@ function Questionnaire({ survey, onSubmit }: ResponseFormProps) {
         </p>
       )}
       <button type="submit" className={styles.send} disabled={pending} aria-live="polite">
-        {pending ? 'Отправляем…' : 'Отправить ответы'}
+        {pending ? 'Отправляем…' : state === 'failed' ? 'Повторить отправку' : 'Отправить ответы'}
       </button>
     </form>
   );

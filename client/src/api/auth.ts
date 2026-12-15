@@ -51,8 +51,8 @@ export async function currentUser(signal: AbortSignal): Promise<User | null> {
   return readUser(response);
 }
 
-async function csrfToken() {
-  const response = await fetch(`${base}/csrf`, { cache: 'no-store' });
+export async function csrfToken(signal?: AbortSignal) {
+  const response = await fetch(`${base}/csrf`, { signal, cache: 'no-store' });
   if (response.status !== 204) throw await responseError(response);
 
   const prefix = 'XSRF-TOKEN=';

@@ -40,7 +40,7 @@ function show(questions: readonly ResponseQuestion[] = survey.questions) {
 }
 
 function send() {
-  fireEvent.click(screen.getByRole('button', { name: 'Отправить ответы' }));
+  fireEvent.click(screen.getByRole('button', { name: /Отправить ответы|Повторить отправку/ }));
 }
 
 function write(value: string, name = 'Ваш ответ') {
