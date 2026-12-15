@@ -1,3 +1,5 @@
+import { apiErrorMessage, readJson, responseError } from './errors';
+
 export interface User {
   id: number | string;
   email: string;
@@ -13,23 +15,11 @@ const base = '/api/auth';
 class AuthError extends Error {}
 
 export function authMessage(error: unknown) {
-  return error instanceof AuthError
-    ? error.message
-    : 'Не удалось связаться с сервером. Попробуйте ещё раз.';
-}
-
-async function responseError(response: Response) {
-  if ([400, 401, 403, 409].includes(response.status)) {
-    const body = await response.json().catch(() => null);
-    if (typeof body?.code === 'string' && typeof body.message === 'string' && body.message.trim()) {
-      return new AuthError(body.message);
-    }
-  }
-  return new AuthError('Сервер не смог выполнить запрос. Попробуйте ещё раз.');
+  return error instanceof AuthError ? error.message : apiErrorMessage(error);
 }
 
 async function readUser(response: Response): Promise<User> {
-  const user = await response.json().catch(() => null);
+  const user = await readJson(response);
   if (
     (typeof user?.id !== 'number' && typeof user?.id !== 'string') ||
     typeof user.email !== 'string' ||
