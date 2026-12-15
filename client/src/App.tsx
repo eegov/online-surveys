@@ -26,7 +26,16 @@ export default function App() {
 
   return (
     <Routes>
-      <Route element={<Layout session={session} retry={checkSession} onLogout={onLogout} />}>
+      <Route
+        element={
+          <Layout
+            session={session}
+            retry={checkSession}
+            recheck={recheckSession}
+            onLogout={onLogout}
+          />
+        }
+      >
         <Route index element={<HomePage />} />
         <Route
           path="login"

@@ -570,3 +570,137 @@ describe('регрессии reviewer-d15-007: смена пользовател
     ).not.toBeInTheDocument();
   });
 });
+
+const link = `${window.location.origin}/s/${pubId}`;
+const authorA = { id: 1, email: 'author-a@example.test' };
+const authorB = { id: 2, email: 'author-b@example.test' };
+
+function renderApp() {
+  render(
+    <MemoryRouter initialEntries={['/surveys/42/publication']}>
+      <App />
+    </MemoryRouter>,
+  );
+}
+
+function expectPreviousSessionHidden() {
+  expect(screen.getByDisplayValue(link)).not.toBeVisible();
+  expect(screen.queryByText(authorA.email)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Копировать ссылку' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Закрыть приём ответов' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Мои опросы' })).not.toBeInTheDocument();
+}
+
+describe('регрессии astra-d15-016: сбой фоновой перепроверки /me', () => {
+  it.each([
+    ['ответ 500', () => jsonResponse({ code: 'INTERNAL_ERROR', message: 'Сбой' }, 500)],
+    ['обрыв сети', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ] as const)(
+    'при сбое /me (%s) скрывает прежнюю сессию и после повтора возвращает её без перезагрузки',
+    async (_name, failure) => {
+      let me: () => Response | Promise<Response> = () => jsonResponse(authorA);
+      const fetchMock = routeFetch({
+        'GET /api/auth/me': () => me(),
+        [`GET ${baseUrl}/publication`]: () => jsonResponse(published),
+      });
+      const publicationLoads = () =>
+        fetchMock.mock.calls.filter(([url]) => url === `${baseUrl}/publication`).length;
+      renderApp();
+      expect(await screen.findByDisplayValue(link)).toBeVisible();
+      expect(screen.getByText(authorA.email)).toBeVisible();
+      const loads = publicationLoads();
+
+      me = failure;
+      fireEvent.focus(window);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось проверить сессию');
+      expectPreviousSessionHidden();
+
+      me = () => jsonResponse(authorA);
+      fireEvent.click(screen.getByRole('button', { name: 'Повторить проверку' }));
+
+      await waitFor(() => expect(screen.getByDisplayValue(link)).toBeVisible());
+      expect(screen.getByText(authorA.email)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Закрыть приём ответов' })).toBeVisible();
+      expect(publicationLoads()).toBe(loads);
+    },
+  );
+});
+
+describe('регрессии astra-d15-016: скрытие до ответа /me', () => {
+  it('скрывает прежнюю сессию до ответа /me после возврата фокуса', async () => {
+    let me: () => Response | Promise<Response> = () => jsonResponse(authorA);
+    routeFetch({
+      'GET /api/auth/me': () => me(),
+      [`GET ${baseUrl}/publication`]: () => jsonResponse(published),
+    });
+    renderApp();
+    expect(await screen.findByDisplayValue(link)).toBeVisible();
+
+    let answer!: (value: Response) => void;
+    me = () =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+    fireEvent.focus(window);
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(screen.getByRole('status')).toHaveTextContent('Проверяем сессию');
+    expectPreviousSessionHidden();
+
+    answer(jsonResponse(authorA));
+    await waitFor(() => expect(screen.getByDisplayValue(link)).toBeVisible());
+    expect(screen.getByText(authorA.email)).toBeVisible();
+  });
+
+  it('скрывает прежнюю сессию сразу при уходе со вкладки', async () => {
+    routeFetch({
+      'GET /api/auth/me': () => jsonResponse(authorA),
+      [`GET ${baseUrl}/publication`]: () => jsonResponse(published),
+    });
+    renderApp();
+    expect(await screen.findByDisplayValue(link)).toBeVisible();
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange'));
+    expectPreviousSessionHidden();
+
+    visibility.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(screen.getByDisplayValue(link)).toBeVisible());
+  });
+
+  it('поздний 200 прежнего пользователя при сбое /me не показывает ссылку и действия', async () => {
+    let currentUser = authorA;
+    let meFails = false;
+    let finishPost!: (value: Response) => void;
+    routeFetch({
+      'GET /api/auth/me': () =>
+        meFails ? Promise.reject(new TypeError('Failed to fetch')) : jsonResponse(currentUser),
+      [`GET ${baseUrl}/publication`]: () =>
+        currentUser.id === authorA.id ? jsonResponse(draft) : accessDenied(),
+      [`GET ${csrfUrl}`]: () => csrfResponse(),
+      [`POST ${baseUrl}/publish`]: () =>
+        new Promise<Response>((resolve) => {
+          finishPost = resolve;
+        }),
+    });
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Опубликовать опрос' }));
+    await waitFor(() => expect(finishPost).toBeDefined());
+
+    currentUser = authorB;
+    meFails = true;
+    fireEvent.focus(window);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось проверить сессию');
+    finishPost(jsonResponse(published));
+
+    expect(await screen.findByDisplayValue(link)).not.toBeVisible();
+    expectPreviousSessionHidden();
+
+    meFails = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить проверку' }));
+    expect(await screen.findByText(authorB.email)).toBeVisible();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Опрос не найден');
+    expect(screen.queryByDisplayValue(link)).not.toBeInTheDocument();
+  });
+});
