@@ -53,6 +53,100 @@ java -jar target/survey-server.jar --spring.profiles.active=prod
 Запускайте одну команду за раз. Активный профиль виден в журнале Spring Boot.
 Для проверки соединения откройте `http://localhost:8080/api/health`: статус `UP` и версия PostgreSQL подтверждают чтение из базы.
 
+## Docker-образы
+
+`server/Dockerfile` собирает jar без тестов (они идут в CI) и запускает его на JRE с профилем `prod`.
+`client/Dockerfile` собирает клиент и раздаёт его через Caddy (`client/Caddyfile`): адрес без файла
+отдаёт `index.html`, запросы `/api/*` уходят на сервер по адресу из `API_UPSTREAM` (по умолчанию `server:8080`).
+Внутренний Caddy слушает только HTTP на порту 80; HTTPS и домен остаются за внешним прокси.
+
+Проверка образов в отдельной сети, со своей базой и без занятых портов разработки. Блок выполняется
+в Bash из корня репозитория в подоболочке: при первой ошибке он останавливается, ожидание ограничено
+`SMOKE_TIMEOUT` секундами, а при выходе удаляются только сеть, контейнеры и теги образов, созданные этим
+запуском (по их ID и уникальным именам). Метка запуска включает время, PID подоболочки и случайное число,
+а сеть с этим именем создаётся первой: Docker не создаёт вторую сеть с тем же именем, поэтому совпавшая метка
+останавливает запуск до сборки, а уже существующий тег тоже прерывает его. Порт на `127.0.0.1` выбирает Docker,
+поэтому порты других копий не заняты.
+
+```bash
+(
+  set -euo pipefail
+  export MSYS_NO_PATHCONV=1  # Git Bash в Windows не переписывает пути внутри контейнера
+  run="surveys-smoke-$(date +%s)-$BASHPID-$RANDOM"
+  timeout="${SMOKE_TIMEOUT:-120}"
+  echo "smoke: $run, коммит $(git describe --always --dirty --abbrev=40 2>/dev/null || echo неизвестен)"
+  containers=() images=() net=""
+  cleanup() {
+    local status=$?
+    if ((${#containers[@]})); then docker rm -f "${containers[@]}" >/dev/null || status=1; fi
+    if [[ -n "$net" ]]; then docker network rm "$net" >/dev/null || status=1; fi
+    if ((${#images[@]})); then docker image rm "${images[@]}" >/dev/null || status=1; fi
+    if ((status == 0)); then echo "smoke: OK"; else echo "smoke: FAILED" >&2; fi
+    exit "$status"
+  }
+  trap cleanup EXIT
+  trap 'exit 130' INT TERM
+  # Повторяет проверку до успеха, но не дольше $timeout секунд и пока контейнер работает.
+  wait_for() {
+    local container=$1 deadline=$((SECONDS + timeout))
+    shift
+    until "$@" >/dev/null 2>&1; do
+      [[ "$(docker inspect -f '{{.State.Running}}' "$container")" == true ]] || { echo "$container остановлен" >&2; return 1; }
+      ((SECONDS < deadline)) || { echo "нет готовности за ${timeout} с: $*" >&2; return 1; }
+      sleep 1
+    done
+  }
+  # Контейнер сначала создаётся и попадает в список очистки, затем запускается; его ID в $started.
+  start() {
+    started=$(docker create "$@")
+    containers+=("$started")
+    docker start "$started" >/dev/null
+  }
+  # Код 200, нужный Content-Type и нужный текст в теле.
+  check() {
+    local url=$1 type=$2 text=$3 out
+    out=$(curl -sS --max-time 10 -w '\n%{http_code} %{content_type}' "$url")
+    [[ "${out##*$'\n'}" == "200 $type"* && "$out" == *"$text"* ]] || { echo "$url: ${out##*$'\n'}" >&2; return 1; }
+    echo "$url: ${out##*$'\n'}"
+  }
+
+  # Сеть первой: её имя занимает метку запуска, повтор метки завершит блок здесь, до сборки.
+  net=$(docker network create "$run")
+  for part in server client; do
+    if docker image inspect "$run-$part:local" >/dev/null 2>&1; then echo "тег $run-$part:local уже есть" >&2; exit 1; fi
+    docker build -q -t "$run-$part:local" "$part" >/dev/null
+    images+=("$run-$part:local")
+  done
+  start --name "$run-db" --network "$net" --tmpfs /var/lib/postgresql \
+    -e POSTGRES_DB=surveys -e POSTGRES_USER=surveys -e POSTGRES_PASSWORD=smoke postgres:18-alpine
+  db=$started
+  wait_for "$db" docker exec "$db" pg_isready -U surveys -d surveys
+  start --name "$run-server" --network "$net" \
+    -e DB_URL="jdbc:postgresql://$run-db:5432/surveys" -e DB_USER=surveys -e DB_PASSWORD=smoke "$run-server:local"
+  server=$started
+  start --name "$run-web" --network "$net" -p 127.0.0.1::80 -e API_UPSTREAM="$run-server:8080" "$run-client:local"
+  web=$started
+  base="http://$(docker port "$web" 80/tcp | head -n 1)"
+  wait_for "$server" curl -fsS --max-time 5 "$base/api/health"
+  check "$base/" text/html '<div id="root">'
+  check "$base/surveys" text/html '<div id="root">'
+  check "$base/api/health" application/json '"status":"UP"'
+  node scripts/smoke-auth.mjs "$base" "$run"
+)
+```
+
+Последний шаг блока, `scripts/smoke-auth.mjs`, наполняет базу этого запуска начальными тестовыми данными
+и проверяет вход через настоящее API за прокси клиента. Он регистрирует двух авторов с адресами
+`author-a-<метка>@example.test` и `author-b-<метка>@example.test` и случайными паролями, у каждого свой набор
+cookie. Перед изменяющими запросами скрипт берёт CSRF-токен из cookie `XSRF-TOKEN` и передаёт его в заголовке
+`X-XSRF-TOKEN`, а запрос без заголовка должен получить 403. Для каждого автора проверяются `/me` без входа (401),
+регистрация (201), вход (200), `/me` (200, свой id), выход (204), `/me` после выхода (401) и повторный вход.
+Пароли и cookie не выводятся и не пишутся в файлы. Авторы попадают только в базу этого запуска в tmpfs
+и исчезают вместе с её контейнером. Скрипт принимает только адрес на `127.0.0.1` или `localhost` и метку
+вида `surveys-smoke-...`, чтобы случайный запуск не создал авторов в базе развёрнутой системы.
+Блок печатает коммит, из которого собраны образы (с суффиксом `-dirty`, если есть незакоммиченные правки),
+и в конце общий результат вместе с очисткой: `smoke: OK` или `smoke: FAILED`.
+
 ## Проверки
 
 Из корня репозитория запустите одну из команд. Нужны Node.js 24 и npm, для сервера также JDK 21
