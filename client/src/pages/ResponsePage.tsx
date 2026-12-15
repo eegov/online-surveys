@@ -1,25 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { useParams } from 'react-router';
 import { openSurvey, submitSurvey, type Refusal } from '../api/publicSurvey';
+import { SurveyAvailability } from '../components/SurveyAvailability';
 import { ResponseForm } from '../components/ResponseForm';
 import type { ResponseAnswer } from '../components/response';
 
 const messages = {
-  unpublished: 'Опрос ещё не опубликован',
-  closed: 'Приём ответов закрыт',
-  limitReached: 'Лимит прохождений исчерпан',
-  loginRequired: 'Чтобы пройти опрос, войдите в аккаунт',
   FORM_EXPIRED: 'Срок действия формы истёк',
   forbidden: 'Форма недоступна',
 };
 
 function Refused({ reason }: { reason: Refusal }) {
+  if (reason !== 'FORM_EXPIRED' && reason !== 'forbidden')
+    return <SurveyAvailability reason={reason} />;
   return (
     <section>
       <h1 tabIndex={-1} ref={(node) => node?.focus()}>
         {messages[reason]}
       </h1>
-      {reason === 'loginRequired' && <Link to="/login">Войти</Link>}
     </section>
   );
 }

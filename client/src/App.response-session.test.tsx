@@ -54,9 +54,15 @@ it.each([guest, () => account(1)])(
     fireEvent.focus(window);
     expect(input).not.toBeVisible();
     expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Создать опрос' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Мои опросы' })).toBeNull();
     await act(async () => finish(account(2)));
     expect(await screen.findByRole('textbox')).toHaveValue('');
     expect(screen.queryByDisplayValue('Личный ответ')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Создать опрос' })).toHaveAttribute(
+      'href',
+      '/surveys/new',
+    );
     expect(submit).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledTimes(2);
   },

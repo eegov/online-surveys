@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, Link } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
@@ -84,7 +84,7 @@ it.each([
 ] as const)('скрывает форму при %i %s', async (status, code, message) => {
   start(opened(), error(status, code));
   await submit();
-  expect(await screen.findByRole('heading', { name: message })).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole('heading', { name: message })).toHaveFocus());
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(document.body).not.toHaveTextContent(/PRIVATE|Пробный|Почему/);
 });
