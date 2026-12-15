@@ -100,6 +100,7 @@ class SurveyDraftControllerIT {
         assertThat(created.title()).isEqualTo("Отзыв о курсе");
         assertThat(created.description()).isEqualTo("Анонимно");
         assertThat(created.createdAt()).isNotNull();
+        assertThat(created.accessMode()).isEqualTo(AccessMode.OPEN);
 
         HttpResponse<String> loadedResponse = alice.get("/api/surveys/" + created.id());
         assertThat(loadedResponse.statusCode()).isEqualTo(HTTP_OK);
@@ -260,6 +261,27 @@ class SurveyDraftControllerIT {
     }
 
     @Test
+    void accessModeSurvivesLegacyPatchAndRejectsUnknownValues() throws Exception {
+        Browser alice = registeredAndLoggedIn(ALICE);
+        String restricted = """
+                {"title":"Опрос","accessMode":"AUTHENTICATED"}
+                """;
+        SurveyDraft draft = read(alice.post("/api/surveys", restricted), SurveyDraft.class);
+        assertThat(draft.accessMode()).isEqualTo(AccessMode.AUTHENTICATED);
+        String url = "/api/surveys/" + draft.id();
+        assertThat(read(alice.patch(url, draftBody("Новое", null)), SurveyDraft.class).accessMode())
+                .isEqualTo(AccessMode.AUTHENTICATED);
+        assertThat(alice.patch(url, restricted.replace("AUTHENTICATED", "UNKNOWN")).statusCode())
+                .isEqualTo(HTTP_BAD_REQUEST);
+        SurveyDraft loaded = read(alice.get(url), SurveyDraft.class);
+        assertThat(loaded.title()).isEqualTo("Новое");
+        assertThat(loaded.accessMode()).isEqualTo(AccessMode.AUTHENTICATED);
+        assertThat(read(alice.patch(url, restricted.replace("AUTHENTICATED", "OPEN")), SurveyDraft.class)
+                .accessMode()).isEqualTo(AccessMode.OPEN);
+        assertThat(surveys.findById(draft.id()).orElseThrow().getAccessMode()).isEqualTo(AccessMode.OPEN);
+    }
+
+    @Test
     void publishedAndClosedSurveysReturnConflictWithoutChangingData() throws Exception {
         Browser alice = registeredAndLoggedIn(ALICE);
         for (SurveyStatus status : new SurveyStatus[] {SurveyStatus.PUBLISHED, SurveyStatus.CLOSED}) {
@@ -273,6 +295,10 @@ class SurveyDraftControllerIT {
             Survey persisted = surveys.findById(id).orElseThrow();
             assertThat(persisted.getTitle()).isEqualTo("Не черновик " + status);
             assertThat(persisted.getStatus()).isEqualTo(status);
+            assertThat(alice.patch("/api/surveys/" + id, """
+                    {"title":"Новое","accessMode":"AUTHENTICATED"}
+                    """).statusCode()).isEqualTo(HTTP_CONFLICT);
+            assertThat(surveys.findById(id).orElseThrow().getAccessMode()).isEqualTo(AccessMode.OPEN);
         }
     }
 

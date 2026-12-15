@@ -9,6 +9,7 @@ import {
   type Draft,
   type DraftFields,
 } from '../api/drafts';
+import { AccessModeField, type AccessMode } from './AccessModeField';
 import styles from './DraftForm.module.css';
 
 export interface DraftFormStatus {
@@ -216,10 +217,13 @@ function useDraftStatusReporter(
   draft: Draft | undefined,
   titleValue: string,
   descriptionValue: string,
+  accessMode: AccessMode,
   busy: boolean,
   onStatusChange?: (status: DraftFormStatus) => void,
 ) {
-  const dirty = isDraftDirty(draft, titleValue, descriptionValue);
+  const dirty =
+    isDraftDirty(draft, titleValue, descriptionValue) ||
+    accessMode !== (draft?.accessMode ?? 'OPEN');
   useEffect(() => {
     onStatusChange?.({ dirty, busy });
   }, [dirty, busy, onStatusChange]);
@@ -229,14 +233,21 @@ function useDraftStatusReporter(
 export function DraftForm(props: Props) {
   const { draft, onStatusChange } = props;
   const blockActions = Boolean(props.blockActions);
-  const { save, remove, pending, error, notice, clearNotice } = useDraftAction(props);
+  const [accessMode, setAccessMode] = useState<AccessMode>(draft?.accessMode ?? 'OPEN');
+  const { save, remove, pending, error, notice, clearNotice } = useDraftAction({
+    ...props,
+    onSaved(saved) {
+      setAccessMode(saved.accessMode ?? 'OPEN');
+      props.onSaved?.(saved);
+    },
+  });
   const titleInput = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState('');
   const [titleValue, setTitleValue] = useState(draft?.title ?? '');
   const [descriptionValue, setDescriptionValue] = useState(draft?.description ?? '');
 
   const busy = pending !== null;
-  useDraftStatusReporter(draft, titleValue, descriptionValue, busy, onStatusChange);
+  useDraftStatusReporter(draft, titleValue, descriptionValue, accessMode, busy, onStatusChange);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -251,7 +262,11 @@ export function DraftForm(props: Props) {
     }
     setValidation('');
     const description = String(data.get('description'));
-    save({ title, description: description || null });
+    save({
+      title,
+      description: description || null,
+      accessMode: draft && accessMode === (draft.accessMode ?? 'OPEN') ? undefined : accessMode,
+    });
   }
 
   return (
@@ -268,6 +283,14 @@ export function DraftForm(props: Props) {
         }}
         onDescriptionChange={(value) => {
           setDescriptionValue(value);
+          clearNotice();
+        }}
+      />
+      <AccessModeField
+        value={accessMode}
+        disabled={busy || blockActions}
+        onChange={(value) => {
+          setAccessMode(value);
           clearNotice();
         }}
       />
