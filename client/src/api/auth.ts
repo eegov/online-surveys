@@ -1,3 +1,6 @@
+import { apiErrorMessage, readJson, responseError } from './errors';
+import { exactId, isLongId } from './longId';
+
 export interface User {
   id: number | string;
   email: string;
@@ -13,23 +16,15 @@ const base = '/api/auth';
 class AuthError extends Error {}
 
 export function authMessage(error: unknown) {
-  return error instanceof AuthError
-    ? error.message
-    : 'Не удалось связаться с сервером. Попробуйте ещё раз.';
-}
-
-async function responseError(response: Response) {
-  if ([400, 401, 403, 409].includes(response.status)) {
-    const body = await response.json().catch(() => null);
-    if (typeof body?.code === 'string' && typeof body.message === 'string' && body.message.trim()) {
-      return new AuthError(body.message);
-    }
-  }
-  return new AuthError('Сервер не смог выполнить запрос. Попробуйте ещё раз.');
+  return error instanceof AuthError ? error.message : apiErrorMessage(error);
 }
 
 async function readUser(response: Response): Promise<User> {
-  const user = await response.json().catch(() => null);
+  // Новая версия /me подтверждает числовой id точной десятичной записью.
+  // В ответах без заголовка оставляем прежний тип, включая проверку Number перед запросом.
+  const exact = response.headers.get('X-User-Id');
+  const user =
+    exact === null ? await readJson(response) : JSON.parse(await response.text(), exactId);
   if (
     (typeof user?.id !== 'number' && typeof user?.id !== 'string') ||
     typeof user.email !== 'string' ||
@@ -37,7 +32,14 @@ async function readUser(response: Response): Promise<User> {
   ) {
     throw new AuthError('Не удалось проверить данные пользователя.');
   }
-  return { id: user.id, email: user.email };
+  return { id: checkedUserId(user.id, exact), email: user.email };
+}
+
+function checkedUserId(id: string | number, exact: string | null) {
+  if (exact !== null && (!isLongId(id) || String(id) !== exact)) {
+    throw new AuthError('Не удалось проверить данные пользователя.');
+  }
+  return id;
 }
 
 export async function currentUser(signal: AbortSignal): Promise<User | null> {
@@ -51,8 +53,15 @@ export async function currentUser(signal: AbortSignal): Promise<User | null> {
   return readUser(response);
 }
 
-async function csrfToken() {
-  const response = await fetch(`${base}/csrf`, { cache: 'no-store' });
+export class SessionExpiredError extends AuthError {
+  constructor() {
+    super('Сессия истекла. Войдите снова.');
+  }
+}
+
+export async function csrfToken(signal?: AbortSignal) {
+  const response = await fetch(`${base}/csrf`, { signal, cache: 'no-store' });
+  if (response.status === 401) throw new SessionExpiredError();
   if (response.status !== 204) throw await responseError(response);
 
   const prefix = 'XSRF-TOKEN=';

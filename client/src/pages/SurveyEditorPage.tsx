@@ -1,0 +1,137 @@
+import { useEffect, useState, type MutableRefObject } from 'react';
+import { Link, useParams } from 'react-router';
+import { SessionExpiredError } from '../api/auth';
+import { draftMessage, loadDraft, type Draft } from '../api/drafts';
+import type { QuestionEditorStatus } from '../api/questions';
+import { SurveyQuestionsSection } from '../components/SurveyQuestionsSection';
+import { DraftForm, type DraftFormStatus } from '../components/DraftForm';
+import styles from './SurveyEditorPage.module.css';
+
+type Props = {
+  leaveMessageRef: MutableRefObject<string | null>;
+  userId: number | string;
+  onExpired: () => void;
+};
+type State =
+  { kind: 'loading' } | { kind: 'ready'; draft: Draft } | { kind: 'error'; message: string };
+
+const cleanQuestions: QuestionEditorStatus = { dirty: false, saving: false, hasError: false };
+const cleanDraft: DraftFormStatus = { dirty: false, busy: false };
+const leaveMessage = 'Есть несохранённые изменения. Покинуть страницу без сохранения?';
+
+function useUnsavedNavigationGuard(
+  active: boolean,
+  leaveMessageRef: MutableRefObject<string | null>,
+) {
+  useEffect(() => {
+    leaveMessageRef.current = active ? leaveMessage : null;
+    if (!active) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      leaveMessageRef.current = null;
+    };
+  }, [active, leaveMessageRef]);
+}
+
+function NewDraftSection({ userId, onExpired, leaveMessageRef }: Props) {
+  const [status, setStatus] = useState(cleanDraft);
+  useUnsavedNavigationGuard(status.dirty, leaveMessageRef);
+  return <DraftForm userId={userId} onExpired={onExpired} onStatusChange={setStatus} />;
+}
+
+function ReadyDraftSections({
+  userId,
+  onExpired,
+  leaveMessageRef,
+  draft,
+  onSaved,
+}: Props & { draft: Draft; onSaved: (saved: Draft) => void }) {
+  const [status, setStatus] = useState<DraftFormStatus>(cleanDraft);
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [questions, setQuestions] = useState(cleanQuestions);
+  const changed = questions.dirty || questions.hasError;
+  useUnsavedNavigationGuard(status.dirty || changed || questions.saving, leaveMessageRef);
+  return (
+    <>
+      <DraftForm
+        userId={userId}
+        draft={draft}
+        onExpired={onExpired}
+        stayOnSave={changed}
+        onBusyChange={setDraftBusy}
+        blockActions={questions.saving}
+        onSaved={onSaved}
+        onStatusChange={setStatus}
+      />
+      <SurveyQuestionsSection
+        surveyId={draft.id}
+        onExpired={onExpired}
+        onStatusChange={setQuestions}
+        disabled={draftBusy}
+      />
+    </>
+  );
+}
+
+export function SurveyEditorPage(props: Props) {
+  const { id } = useParams();
+  return (
+    <section className={styles.editor}>
+      <h1>{id ? 'Редактирование опроса' : 'Новый опрос'}</h1>
+      {id ? <ExistingDraft {...props} key={id} id={id} /> : <NewDraftSection {...props} />}
+    </section>
+  );
+}
+
+function ExistingDraft({ id, userId, onExpired, leaveMessageRef }: Props & { id: string }) {
+  const [state, setState] = useState<State>({ kind: 'loading' });
+
+  useEffect(() => {
+    if (state.kind !== 'loading') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    loadDraft(id, signal)
+      .then((draft) => {
+        if (!signal.aborted) setState({ kind: 'ready', draft });
+      })
+      .catch((error: unknown) => {
+        if (signal.aborted) return;
+        if (error instanceof SessionExpiredError) onExpired();
+        else
+          setState({ kind: 'error', message: draftMessage(error, 'Не удалось загрузить опрос.') });
+      });
+    return () => controller.abort();
+  }, [id, onExpired, state.kind]);
+
+  if (state.kind === 'ready')
+    return (
+      <ReadyDraftSections
+        userId={userId}
+        leaveMessageRef={leaveMessageRef}
+        draft={state.draft}
+        onExpired={onExpired}
+        onSaved={(draft) => setState({ kind: 'ready', draft })}
+      />
+    );
+  return (
+    <>
+      {state.kind === 'loading' ? (
+        <p role="status">Загружаем опрос…</p>
+      ) : (
+        <>
+          <p role="alert" className="status-down">
+            {state.message}
+          </p>
+          <button type="button" onClick={() => setState({ kind: 'loading' })}>
+            Повторить загрузку
+          </button>
+        </>
+      )}
+      <Link to="/surveys">К списку опросов</Link>
+    </>
+  );
+}

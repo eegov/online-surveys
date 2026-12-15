@@ -3,6 +3,12 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
+// Здесь проверяем последовательность запросов авторизации. Список проверяется в App.surveys.test.tsx.
+vi.mock('./api/surveys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./api/surveys')>()),
+  fetchSurveys: async () => [],
+}));
+
 const user = { id: 1, email: 'author@example.org' };
 const credentials = { email: user.email, password: ' test-password ' };
 const guest = () => new Response(null, { status: 401 });
@@ -32,6 +38,12 @@ async function submit(label = 'Войти') {
   fireEvent.change(email, { target: { value: credentials.email } });
   fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: credentials.password } });
   fireEvent.click(screen.getByRole('button', { name: label }));
+}
+
+function interruptedResponse(status: number) {
+  const response = new Response(null, { status });
+  vi.spyOn(response, 'json').mockRejectedValue(new TypeError('internal-host'));
+  return response;
 }
 
 function expectPrivatePageHidden() {
@@ -138,24 +150,112 @@ describe('регистрация и вход', () => {
   });
 
   it.each([
-    ['/register', 400, 'Проверьте пароль.'],
-    ['/register', 409, 'Почта уже занята.'],
-    ['/login', 401, 'Неверная почта или пароль.'],
-    ['/login', 403, 'Обновите страницу.'],
+    ['/register', 400, 'VALIDATION_ERROR', 'Укажите email; Укажите пароль'],
+    ['/register', 409, 'EMAIL_TAKEN', 'Пользователь с таким email уже зарегистрирован'],
+    ['/login', 401, 'BAD_CREDENTIALS', 'Неверный email или пароль'],
+    ['/login', 403, 'CSRF_INVALID', 'Сессия устарела. Обновите страницу и повторите действие'],
+    ['/login', 403, 'FORBIDDEN', 'Недостаточно прав для этого действия'],
+    ['/login', 404, 'NOT_FOUND', 'Ресурс не найден'],
   ] as const)(
-    'показывает ошибку %s %i и разрешает повторить запрос',
-    async (path, status, message) => {
-      vi.spyOn(globalThis, 'fetch')
+    'показывает ошибку %s %i %s и разрешает повторить запрос',
+    async (path, status, code, message) => {
+      const request = vi
+        .spyOn(globalThis, 'fetch')
         .mockResolvedValueOnce(guest())
         .mockImplementationOnce(async () => csrf('one'))
-        .mockResolvedValueOnce(Response.json({ code: 'ERROR', message }, { status }));
+        .mockResolvedValueOnce(Response.json({ code, message }, { status }));
       renderAt(path);
       await submit(path === '/login' ? 'Войти' : 'Зарегистрироваться');
       expect(await screen.findByRole('alert')).toHaveTextContent(message);
       expect(screen.getByRole('button')).toBeEnabled();
+      expect(request).toHaveBeenCalledTimes(3);
       expectPrivatePageHidden();
     },
   );
+});
+
+describe('сбои при отправке формы', () => {
+  it.each([
+    ['/login', 'Войти'],
+    ['/register', 'Зарегистрироваться'],
+  ])('при 500 на %s не повторяет POST и не запрашивает /me', async (path, label) => {
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(guest())
+      .mockImplementationOnce(async () => csrf('one'))
+      .mockResolvedValueOnce(
+        Response.json(
+          { code: 'INTERNAL_ERROR', message: 'Ошибка БД на internal-host' },
+          { status: 500 },
+        ),
+      );
+    renderAt(path);
+    await submit(label);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('HTTP 500');
+    expect(alert).not.toHaveTextContent('internal-host');
+    expect(screen.getByRole('button', { name: label })).toBeEnabled();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      '/api/auth/me',
+      '/api/auth/csrf',
+      '/api/auth' + path,
+    ]);
+    expectPrivatePageHidden();
+  });
+
+  it.each([
+    [
+      'неизвестный код',
+      () =>
+        Response.json({ code: 'OTHER', message: 'Ошибка БД на internal-host' }, { status: 403 }),
+      'неожиданный ответ',
+    ],
+    ['неверный JSON ошибки', () => new Response('{"code":', { status: 401 }), 'неожиданный ответ'],
+    [
+      'неверный JSON пользователя',
+      () => new Response('{'),
+      'Не удалось проверить данные пользователя',
+    ],
+    [
+      'разрыв соединения',
+      () => {
+        throw new TypeError('internal-host');
+      },
+      'Проверьте подключение',
+    ],
+    ['обрыв при чтении пользователя', () => interruptedResponse(200), 'Проверьте подключение'],
+    ['обрыв при чтении ошибки', () => interruptedResponse(400), 'Проверьте подключение'],
+  ] as const)('при входе обрабатывает %s без раскрытия деталей', async (_, result, expected) => {
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(guest())
+      .mockImplementationOnce(async () => csrf('one'))
+      .mockImplementationOnce(async () => result());
+    renderAt('/login');
+    await submit();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(expected);
+    expect(alert).not.toHaveTextContent('internal-host');
+    expect(screen.getByRole('button', { name: 'Войти' })).toBeEnabled();
+    expect(request).toHaveBeenCalledTimes(3);
+    expectPrivatePageHidden();
+  });
+});
+
+describe('получение CSRF перед отправкой пароля', () => {
+  it('при сбое /csrf не отправляет пароль даже при наличии старой cookie', async () => {
+    csrf('old');
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(guest())
+      .mockResolvedValueOnce(new Response(null, { status: 500 }));
+    renderAt('/login');
+    await submit();
+    expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 500');
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenLastCalledWith('/api/auth/csrf', { cache: 'no-store' });
+    expect(screen.getByRole('button', { name: 'Войти' })).toBeEnabled();
+  });
 
   it('без cookie не отправляет пароль', async () => {
     const request = vi
@@ -166,6 +266,27 @@ describe('регистрация и вход', () => {
     await submit();
     expect(await screen.findByRole('alert')).toHaveTextContent(/cookie/);
     expect(request).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('подтверждение входа', () => {
+  it('при сбое /me после входа повторяет только проверку сессии', async () => {
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(guest())
+      .mockImplementationOnce(async () => csrf('guest'))
+      .mockResolvedValueOnce(Response.json(user))
+      .mockRejectedValueOnce(new TypeError('network'))
+      .mockResolvedValueOnce(Response.json(user));
+    renderAt('/login');
+    await submit();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось проверить сессию');
+    expectPrivatePageHidden();
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить проверку' }));
+    expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeInTheDocument();
+    expect(request.mock.calls.map(([url]) => url)).toEqual(
+      ['me', 'csrf', 'login', 'me', 'me'].map((path) => '/api/auth/' + path),
+    );
   });
 
   it('не открывает опросы после /me 401 и не возвращает предупреждение при новом входе на форму', async () => {
@@ -240,25 +361,6 @@ describe('CSRF при смене сессии', () => {
 });
 
 describe('смена сессии', () => {
-  it('при сбое /me после входа повторяет только проверку сессии', async () => {
-    const request = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(guest())
-      .mockImplementationOnce(async () => csrf('guest'))
-      .mockResolvedValueOnce(Response.json(user))
-      .mockRejectedValueOnce(new TypeError('network'))
-      .mockResolvedValueOnce(Response.json(user));
-    renderAt('/login');
-    await submit();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось проверить сессию');
-    expectPrivatePageHidden();
-    fireEvent.click(screen.getByRole('button', { name: 'Повторить проверку' }));
-    expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeInTheDocument();
-    expect(request.mock.calls.map(([url]) => url)).toEqual(
-      ['me', 'csrf', 'login', 'me', 'me'].map((path) => '/api/auth/' + path),
-    );
-  });
-
   it('подтверждает вход, обновляет токен и закрывает опросы после выхода', async () => {
     const request = vi
       .spyOn(globalThis, 'fetch')
@@ -298,19 +400,33 @@ describe('смена сессии', () => {
   });
 
   it('при ошибке выхода оставляет повторную попытку, при истёкшей сессии закрывает доступ', async () => {
-    vi.spyOn(globalThis, 'fetch')
+    const expired = Response.json(
+      { code: 'UNAUTHORIZED', message: 'Требуется вход в систему' },
+      { status: 401 },
+    );
+    const request = vi
+      .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(Response.json(user))
       .mockImplementationOnce(async () => csrf('first'))
       .mockResolvedValueOnce(new Response('internal details', { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ status: 'UP', database: 'PostgreSQL' }))
       .mockImplementationOnce(async () => csrf('second'))
-      .mockResolvedValueOnce(guest());
-    renderAt('/login');
+      .mockResolvedValueOnce(expired);
+    renderAt('/surveys');
     fireEvent.click(await screen.findByRole('button', { name: 'Выйти' }));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Не удалось выйти');
+    expect(alert).toHaveTextContent('HTTP 500');
     expect(alert).not.toHaveTextContent('internal details');
-    fireEvent.click(screen.getByRole('button', { name: 'Выйти' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Главная' }));
+    expect(await screen.findByText(/PostgreSQL/)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Не удалось выйти');
+    expect(request).toHaveBeenCalledTimes(4);
+    fireEvent.click(screen.getByRole('link', { name: 'Мои опросы' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Выйти' }));
     expect(await screen.findByRole('heading', { name: 'Вход' })).toBeInTheDocument();
+    expect(expired.bodyUsed).toBe(true);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expectPrivatePageHidden();
   });
 });

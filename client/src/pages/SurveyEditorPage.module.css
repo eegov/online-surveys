@@ -1,0 +1,8 @@
+.editor {
+  max-width: 42rem;
+  margin-inline: auto;
+}
+
+.editor > button {
+  margin-right: 1.5rem;
+}
