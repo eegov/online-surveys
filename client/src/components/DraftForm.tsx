@@ -12,11 +12,12 @@ import {
 import styles from './DraftForm.module.css';
 
 interface Props {
+  userId: number | string;
   draft?: Draft;
   onExpired: () => void;
 }
 
-function useDraftAction({ draft, onExpired }: Props) {
+function useDraftAction({ draft, userId, onExpired }: Props) {
   const navigate = useNavigate();
   const active = useRef<AbortController | null>(null);
   const [pending, setPending] = useState<'saving' | 'deleting' | null>(null);
@@ -56,7 +57,7 @@ function useDraftAction({ draft, onExpired }: Props) {
 
   function save(fields: DraftFields) {
     void run('saving', async (signal) => {
-      const saved = await saveDraft(draft?.id, fields, signal);
+      const saved = await saveDraft(draft?.id, fields, userId, signal);
       return draft ? '/surveys' : '/surveys/' + saved.id + '/edit';
     });
   }
@@ -68,7 +69,7 @@ function useDraftAction({ draft, onExpired }: Props) {
     )
       return;
     void run('deleting', async (signal) => {
-      await deleteDraft(draft.id, signal);
+      await deleteDraft(draft.id, userId, signal);
       return '/surveys';
     });
   }
@@ -100,8 +101,8 @@ function DraftActions({
   );
 }
 
-export function DraftForm({ draft, onExpired }: Props) {
-  const { save, remove, pending, error } = useDraftAction({ draft, onExpired });
+export function DraftForm({ draft, userId, onExpired }: Props) {
+  const { save, remove, pending, error } = useDraftAction({ draft, userId, onExpired });
   const titleInput = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState('');
 

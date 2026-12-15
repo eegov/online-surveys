@@ -5,25 +5,25 @@ import { draftMessage, loadDraft, type Draft } from '../api/drafts';
 import { DraftForm } from '../components/DraftForm';
 import styles from './SurveyEditorPage.module.css';
 
-type Props = { onExpired: () => void };
+type Props = { userId: number | string; onExpired: () => void };
 type State =
   { kind: 'loading' } | { kind: 'ready'; draft: Draft } | { kind: 'error'; message: string };
 
-export function SurveyEditorPage({ onExpired }: Props) {
+export function SurveyEditorPage({ userId, onExpired }: Props) {
   const { id } = useParams();
   return (
     <section className={styles.editor}>
       <h1>{id ? 'Редактирование опроса' : 'Новый опрос'}</h1>
       {id ? (
-        <ExistingDraft key={id} id={id} onExpired={onExpired} />
+        <ExistingDraft userId={userId} key={id} id={id} onExpired={onExpired} />
       ) : (
-        <DraftForm onExpired={onExpired} />
+        <DraftForm userId={userId} onExpired={onExpired} />
       )}
     </section>
   );
 }
 
-function ExistingDraft({ id, onExpired }: Props & { id: string }) {
+function ExistingDraft({ id, userId, onExpired }: Props & { id: string }) {
   const [state, setState] = useState<State>({ kind: 'loading' });
 
   useEffect(() => {
@@ -43,7 +43,8 @@ function ExistingDraft({ id, onExpired }: Props & { id: string }) {
     return () => controller.abort();
   }, [id, onExpired, state.kind]);
 
-  if (state.kind === 'ready') return <DraftForm draft={state.draft} onExpired={onExpired} />;
+  if (state.kind === 'ready')
+    return <DraftForm userId={userId} draft={state.draft} onExpired={onExpired} />;
   return (
     <>
       {state.kind === 'loading' ? (

@@ -24,7 +24,7 @@ export default function App() {
   const signedIn = session.kind === 'authenticated';
   const ready = signedIn || session.kind === 'guest';
   const editor = signedIn ? (
-    <SurveyEditorPage key={session.user.id} onExpired={onLogout} />
+    <SurveyEditorPage key={session.user.id} userId={session.user.id} onExpired={onLogout} />
   ) : (
     <Navigate to="/login" replace />
   );

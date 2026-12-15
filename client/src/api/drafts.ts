@@ -1,4 +1,4 @@
-import { csrfToken, SessionExpiredError } from './auth';
+import { csrfToken, currentUser, SessionExpiredError } from './auth';
 
 export type DraftFields = { title: string; description: string | null };
 export type Draft = DraftFields & { id: string };
@@ -6,12 +6,12 @@ export type Draft = DraftFields & { id: string };
 const base = '/api/surveys';
 export const titleLimit = 200;
 
-function toDraftId(value: unknown) {
+function toLongId(value: unknown) {
   const id = Number.isSafeInteger(value) ? String(value) : value;
-  return typeof id === 'string' && validDraftId(id) ? id : null;
+  return typeof id === 'string' && validLongId(id) ? id : null;
 }
 
-function validDraftId(id: string) {
+function validLongId(id: string) {
   return /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n;
 }
 
@@ -23,7 +23,7 @@ export function draftMessage(error: unknown, fallback: string) {
 
 function checkStatus(response: Response, expected: number) {
   if (response.status === expected) return;
-  if (response.status === 401) throw new SessionExpiredError();
+  if (response.status === 401 || response.status === 412) throw new SessionExpiredError();
   const messages: Record<number, string> = {
     400: 'Проверьте название и описание опроса.',
     403: 'Нет доступа к опросу или сессия устарела. Обновите страницу.',
@@ -36,7 +36,7 @@ function checkStatus(response: Response, expected: number) {
 
 async function readDraft(response: Response, expectedId?: string): Promise<Draft> {
   const data = await response.json();
-  const id = toDraftId(data?.id);
+  const id = toLongId(data?.id);
   if (
     !id ||
     (expectedId && expectedId !== id) ||
@@ -50,13 +50,32 @@ async function readDraft(response: Response, expectedId?: string): Promise<Draft
 }
 
 export async function loadDraft(id: string, signal: AbortSignal) {
-  if (!validDraftId(id)) throw new DraftError('Опрос не найден.');
+  if (!validLongId(id)) throw new DraftError('Опрос не найден.');
   const response = await fetch(base + '/' + id, { signal, cache: 'no-store' });
   checkStatus(response, 200);
   return readDraft(response, id);
 }
 
-async function writeDraft(id: string | undefined, fields: DraftFields | null, signal: AbortSignal) {
+function accountId(value: number | string) {
+  const id = toLongId(value);
+  if (!id) throw new DraftError('Не удалось проверить аккаунт. Обновите страницу.');
+  return id;
+}
+
+async function verifyAccount(expected: string, signal: AbortSignal) {
+  const current = await currentUser(signal).catch(() => {
+    throw new DraftError('Не удалось проверить аккаунт. Повторите попытку.');
+  });
+  if (!current || accountId(current.id) !== expected) throw new SessionExpiredError();
+}
+
+async function writeDraft(
+  id: string | undefined,
+  fields: DraftFields | null,
+  userId: number | string,
+  signal: AbortSignal,
+) {
+  const expected = accountId(userId);
   const token = await csrfToken(signal).catch((error: unknown) => {
     if (error instanceof SessionExpiredError) throw error;
     throw new DraftError(
@@ -64,10 +83,13 @@ async function writeDraft(id: string | undefined, fields: DraftFields | null, si
     );
   });
   signal.throwIfAborted();
+  await verifyAccount(expected, signal);
+  signal.throwIfAborted();
   return fetch(id ? base + '/' + id : base, {
     method: fields ? (id ? 'PATCH' : 'POST') : 'DELETE',
     headers: {
       'X-XSRF-TOKEN': token,
+      'X-Expected-User-Id': expected,
       ...(fields && { 'Content-Type': 'application/json' }),
     },
     body: fields ? JSON.stringify(fields) : undefined,
@@ -75,13 +97,18 @@ async function writeDraft(id: string | undefined, fields: DraftFields | null, si
   });
 }
 
-export async function saveDraft(id: string | undefined, fields: DraftFields, signal: AbortSignal) {
-  const response = await writeDraft(id, fields, signal);
+export async function saveDraft(
+  id: string | undefined,
+  fields: DraftFields,
+  userId: number | string,
+  signal: AbortSignal,
+) {
+  const response = await writeDraft(id, fields, userId, signal);
   checkStatus(response, id ? 200 : 201);
   return readDraft(response, id);
 }
 
-export async function deleteDraft(id: string, signal: AbortSignal) {
-  const response = await writeDraft(id, null, signal);
+export async function deleteDraft(id: string, userId: number | string, signal: AbortSignal) {
+  const response = await writeDraft(id, null, userId, signal);
   checkStatus(response, 204);
 }

@@ -9,6 +9,7 @@ const api = '/api/surveys';
 const url = api + '/' + draft.id;
 const edit = '/surveys/' + draft.id + '/edit';
 const create = '/surveys/new';
+const me = '/api/auth/me';
 const csrf = '/api/auth/csrf';
 const empty = () => new Response(null, { status: 204 });
 const failure = (status: number) => new Response('internal-host', { status });
@@ -66,6 +67,7 @@ describe('создание черновика', () => {
     const saved = { ...draft, ...fields, createdAt: '2026-12-15' };
     const request = signedIn()
       .mockImplementationOnce(token)
+      .mockResolvedValueOnce(Response.json(author))
       .mockReturnValueOnce(pending)
       .mockResolvedValueOnce(Response.json(saved));
     open('/surveys');
@@ -76,20 +78,31 @@ describe('создание черновика', () => {
     click('Создать черновик');
     expect(screen.getByRole('button', { name: 'Сохраняем…' })).toBeDisabled();
     fireEvent.submit(input.closest('form')!);
-    await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
-    expect(request).toHaveBeenNthCalledWith(3, api, {
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(4));
+    expect(request).toHaveBeenNthCalledWith(4, api, {
       method: 'POST',
       signal: expect.any(AbortSignal),
       body: JSON.stringify(fields),
-      headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'new+token' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-XSRF-TOKEN': 'new+token',
+        'X-Expected-User-Id': '8',
+      },
     });
     finish(Response.json(saved, { status: 201 }));
     expect(await screen.findByDisplayValue(title)).toBeVisible();
     expect(await screen.findByRole('button', { name: 'Сохранить изменения' })).toBeEnabled();
-    expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/auth/me', csrf, api, url]);
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      '/api/auth/me',
+      csrf,
+      '/api/auth/me',
+      api,
+      url,
+    ]);
   });
 
   it.each([
+    ['\uFEFF', 'Укажите название опроса'],
     ['\u00a0\u202f\u2007', 'Укажите название опроса'],
     ['😀'.repeat(201), 'Сократите название до 200 символов'],
   ])('не отправляет недопустимое название #%#', async (title, message) => {
@@ -107,6 +120,7 @@ describe('создание черновика', () => {
   it('после создания при сбое чтения повторяет только GET', async () => {
     const request = signedIn()
       .mockImplementationOnce(token)
+      .mockResolvedValueOnce(Response.json(author))
       .mockResolvedValueOnce(Response.json(draft, { status: 201 }))
       .mockResolvedValueOnce(failure(500))
       .mockResolvedValueOnce(Response.json(draft));
@@ -114,16 +128,24 @@ describe('создание черновика', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить опрос');
     click('Повторить загрузку');
     expect(await screen.findByDisplayValue(draft.title)).toBeVisible();
-    expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/auth/me', csrf, api, url, url]);
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      '/api/auth/me',
+      csrf,
+      '/api/auth/me',
+      api,
+      url,
+      url,
+    ]);
   });
 });
 
-describe('изменение и удаление', () => {
+describe('изменение', () => {
   it('по прямому адресу читает черновик, очищает описание и сохраняет оба поля', async () => {
     const fields = { title: 'Новый опрос', description: null };
     const request = signedIn()
       .mockResolvedValueOnce(Response.json(draft))
       .mockImplementationOnce(token)
+      .mockResolvedValueOnce(Response.json(author))
       .mockResolvedValueOnce(Response.json({ ...draft, ...fields }));
     open(edit);
     change(await screen.findByDisplayValue(draft.title), '  Новый опрос  ');
@@ -134,15 +156,27 @@ describe('изменение и удаление', () => {
       signal: expect.any(AbortSignal),
       cache: 'no-store',
     });
-    expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/auth/me', url, csrf, url]);
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      '/api/auth/me',
+      url,
+      csrf,
+      '/api/auth/me',
+      url,
+    ]);
     expect(request).toHaveBeenLastCalledWith(url, {
       method: 'PATCH',
       signal: expect.any(AbortSignal),
       body: JSON.stringify(fields),
-      headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'new+token' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-XSRF-TOKEN': 'new+token',
+        'X-Expected-User-Id': '8',
+      },
     });
   });
+});
 
+describe('удаление и возврат', () => {
   it('при отмене удаления сохраняет ввод, после подтверждения удаляет и возвращается', async () => {
     const confirm = vi
       .spyOn(window, 'confirm')
@@ -151,6 +185,7 @@ describe('изменение и удаление', () => {
     const request = signedIn()
       .mockResolvedValueOnce(Response.json(draft))
       .mockImplementationOnce(token)
+      .mockResolvedValueOnce(Response.json(author))
       .mockResolvedValueOnce(empty());
     open(edit);
     change(await screen.findByDisplayValue(draft.title), 'Несохранённое');
@@ -160,12 +195,18 @@ describe('изменение и удаление', () => {
     expect(request).toHaveBeenCalledTimes(2);
     click('Удалить опрос');
     expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeVisible();
-    expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/auth/me', url, csrf, url]);
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      '/api/auth/me',
+      url,
+      csrf,
+      '/api/auth/me',
+      url,
+    ]);
     expect(request).toHaveBeenLastCalledWith(url, {
       method: 'DELETE',
       signal: expect.any(AbortSignal),
       body: undefined,
-      headers: { 'X-XSRF-TOKEN': 'new+token' },
+      headers: { 'X-XSRF-TOKEN': 'new+token', 'X-Expected-User-Id': '8' },
     });
   });
 
@@ -174,12 +215,13 @@ describe('изменение и удаление', () => {
     const request = signedIn()
       .mockResolvedValueOnce(Response.json(draft))
       .mockImplementationOnce(token)
+      .mockResolvedValueOnce(Response.json(author))
       .mockResolvedValueOnce(failure(500));
     open(edit);
     fireEvent.click(await screen.findByRole('button', { name: 'Удалить опрос' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось подтвердить удаление');
     expect(screen.getByRole('button', { name: 'Удалить опрос' })).toBeEnabled();
-    expect(request).toHaveBeenCalledTimes(4);
+    expect(request).toHaveBeenCalledTimes(5);
   });
 
   it('при возврате к списку отменяет незавершённое чтение', async () => {
@@ -205,14 +247,15 @@ describe('доступ к редактору', () => {
     'закрывает редактор при 401 (%s)',
     async (step) => {
       const request = signedIn();
-      if (step === 'запись') request.mockImplementationOnce(token);
+      if (step === 'запись')
+        request.mockImplementationOnce(token).mockResolvedValueOnce(Response.json(author));
       request.mockResolvedValueOnce(failure(401));
       if (step === 'чтение') open(edit);
       else await startCreate();
       expect(await screen.findByRole('heading', { name: 'Вход' })).toBeVisible();
       expect(screen.queryByText(author.email)).not.toBeInTheDocument();
       expect(screen.queryByLabelText('Название опроса')).not.toBeInTheDocument();
-      expect(request).toHaveBeenCalledTimes(step === 'запись' ? 3 : 2);
+      expect(request).toHaveBeenCalledTimes(step === 'запись' ? 4 : 2);
     },
   );
 
@@ -244,13 +287,14 @@ describe('ошибки редактора', () => {
     async (status, message) => {
       const request = signedIn()
         .mockImplementationOnce(token)
+        .mockResolvedValueOnce(Response.json(author))
         .mockResolvedValueOnce(failure(status));
       await startCreate();
       expect(await screen.findByRole('alert')).toHaveTextContent(message);
       expect(screen.getByDisplayValue(draft.title)).toBeVisible();
       expect(document.body).not.toHaveTextContent('internal-host');
       expect(screen.getByRole('button', { name: 'Создать черновик' })).toBeEnabled();
-      expect(request).toHaveBeenCalledTimes(3);
+      expect(request).toHaveBeenCalledTimes(4);
     },
   );
 
@@ -278,5 +322,96 @@ describe('ошибки редактора', () => {
     open('/surveys/abc/edit');
     expect(await screen.findByRole('alert')).toHaveTextContent('Опрос не найден');
     expect(request).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('аккаунт при записи', () => {
+  const other = { id: 9, email: 'other@example.org' };
+
+  it.each(['POST', 'PATCH', 'DELETE'])(
+    'отменяет %s при смене аккаунта во время получения CSRF',
+    async (method) => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      let account = author;
+      const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async (path, options) => {
+        if (path === me) return Response.json(account);
+        if (path === csrf) {
+          account = other;
+          return token();
+        }
+        if (path === url && !options?.method) return Response.json(draft);
+        return failure(500);
+      });
+      open(method === 'POST' ? create : edit);
+      change(await screen.findByLabelText('Название опроса'), 'Только для А');
+      click(
+        method === 'POST'
+          ? 'Создать черновик'
+          : method === 'PATCH'
+            ? 'Сохранить изменения'
+            : 'Удалить опрос',
+      );
+      expect(await screen.findByRole('heading', { name: 'Вход' })).toBeVisible();
+      expect(screen.queryByDisplayValue('Только для А')).toBeNull();
+      expect(request.mock.calls.filter(([, init]) => init?.method)).toHaveLength(0);
+      expect(request).toHaveBeenLastCalledWith(me, {
+        cache: 'no-store',
+        signal: expect.any(AbortSignal),
+      });
+    },
+  );
+});
+
+describe('проверка идентификатора', () => {
+  it.each([Number.MAX_SAFE_INTEGER + 1, '9223372036854775808', '0', '12.3'])(
+    'исключает запись с неточным или неверным id %s',
+    async (id) => {
+      const request = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(async (path) =>
+          path === me ? Response.json({ ...author, id }) : token(),
+        );
+      await startCreate();
+      expect(await screen.findByRole('alert')).toHaveTextContent('проверить аккаунт');
+      expect(request.mock.calls.some(([, init]) => init?.method)).toBe(false);
+    },
+  );
+
+  it.each([
+    failure(401),
+    failure(503),
+    Response.json({ ...author, id: Number.MAX_SAFE_INTEGER + 1 }),
+  ])('не пишет, если повторная проверка не удалась #%#', async (response) => {
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(author))
+      .mockImplementationOnce(token)
+      .mockResolvedValueOnce(response);
+    await startCreate();
+    if (response.status === 401) await screen.findByRole('heading', { name: 'Вход' });
+    else await screen.findByText(/Не удалось проверить аккаунт/);
+    expect(request).toHaveBeenLastCalledWith(me, {
+      cache: 'no-store',
+      signal: expect.any(AbortSignal),
+    });
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it('передаёт точный исходный id и закрывает редактор при 412 после сверки', async () => {
+    const user = { ...author, id: '9223372036854775807' };
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(user))
+      .mockImplementationOnce(token)
+      .mockResolvedValueOnce(Response.json(user))
+      .mockResolvedValueOnce(
+        Response.json({ code: 'SESSION_CHANGED', message: 'PRIVATE' }, { status: 412 }),
+      );
+    await startCreate();
+    expect(await screen.findByRole('heading', { name: 'Вход' })).toBeVisible();
+    expect(request.mock.calls[3][1]?.headers).toMatchObject({ 'X-Expected-User-Id': user.id });
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(screen.queryByDisplayValue(draft.title)).toBeNull();
+    expect(document.body).not.toHaveTextContent('PRIVATE');
   });
 });
