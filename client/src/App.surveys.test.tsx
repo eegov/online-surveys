@@ -271,3 +271,42 @@ it('отклоняет соседний Long в заголовке, даже к�
   expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось проверить сессию');
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it('отбрасывает запоздалый /me списка после повторного ухода до свежего ответа', async () => {
+  const stale = deferredList();
+  const fresh = deferredList();
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json(author))
+    .mockResolvedValueOnce(Response.json([survey]))
+    .mockReturnValueOnce(stale.pending)
+    .mockReturnValueOnce(fresh.pending)
+    .mockResolvedValueOnce(Response.json([]));
+  openSurveys();
+  await screen.findByText(survey.title);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get');
+  function change(state: DocumentVisibilityState) {
+    visibility.mockReturnValue(state);
+    fireEvent(document, new Event('visibilitychange'));
+  }
+  change('hidden');
+  change('visible');
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+  change('hidden');
+  await act(async () => stale.finish(Response.json(author)));
+  function expectPrivate() {
+    expect(screen.queryByText(author.email)).toBeNull();
+    expect(screen.queryByText(survey.title)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Выйти' })).toBeNull();
+    expect(screen.getByText('Проверяем сессию…')).toBeVisible();
+  }
+  expectPrivate();
+  expect(request.mock.calls[2][1]?.signal?.aborted).toBe(true);
+  change('visible');
+  fireEvent.focus(window);
+  expectPrivate();
+  await act(async () => fresh.finish(Response.json(other)));
+  expect(await screen.findByText(other.email)).toBeVisible();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([me, list, me, me, list]);
+  expect(request.mock.calls[4][1]?.headers).toMatchObject({ 'X-Expected-User-Id': '2' });
+});

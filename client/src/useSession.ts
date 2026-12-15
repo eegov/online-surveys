@@ -45,25 +45,7 @@ export function useSession() {
   // Полная проверка (checking) уже идёт: фоновая перепроверка её не дублирует.
   const fullCheckRef = useRef(true);
 
-  useEffect(() => {
-    if (session.kind !== 'checking') return;
-    fullCheckRef.current = true;
-    const controller = new AbortController();
-    currentUser(controller.signal)
-      .then((user) => {
-        if (controller.signal.aborted) return;
-        fullCheckRef.current = false;
-        setSession(
-          user ? { kind: 'authenticated', user, rechecked: session.rechecking } : { kind: 'guest' },
-        );
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        fullCheckRef.current = false;
-        setSession({ kind: 'error' });
-      });
-    return () => controller.abort();
-  }, [session]);
+  useFullCheck(session, setSession, fullCheckRef);
 
   useEffect(() => () => recheckRef.current?.abort(), []);
 
@@ -133,4 +115,50 @@ export function useSession() {
   useTabReturn(session.kind === 'authenticated', recheckSession, hideAccount);
 
   return { session, checkSession, onLogout, onUnauthorized, recheckSession };
+}
+
+function useFullCheck(
+  session: Session,
+  setSession: React.Dispatch<React.SetStateAction<Session>>,
+  fullCheckRef: React.RefObject<boolean>,
+) {
+  useEffect(() => {
+    if (session.kind !== 'checking') return;
+    fullCheckRef.current = true;
+    const { rechecking } = session;
+    let active: AbortController | undefined;
+
+    // В состоянии checking список уже размонтирован. При повторном уходе
+    // отменяем его /me и остаёмся в checking до свежего ответа после возврата.
+    function checkVisible() {
+      if (document.visibilityState === 'hidden') {
+        active?.abort();
+        active = undefined;
+        return;
+      }
+      if (active) return;
+      active = new AbortController();
+      const { signal } = active;
+      currentUser(signal)
+        .then((user) => {
+          if (signal.aborted) return;
+          fullCheckRef.current = false;
+          setSession(
+            user ? { kind: 'authenticated', user, rechecked: rechecking } : { kind: 'guest' },
+          );
+        })
+        .catch(() => {
+          if (signal.aborted) return;
+          fullCheckRef.current = false;
+          setSession({ kind: 'error' });
+        });
+    }
+
+    document.addEventListener('visibilitychange', checkVisible);
+    checkVisible();
+    return () => {
+      active?.abort();
+      document.removeEventListener('visibilitychange', checkVisible);
+    };
+  }, [session, setSession, fullCheckRef]);
 }
