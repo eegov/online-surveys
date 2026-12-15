@@ -68,6 +68,9 @@ public class SecurityConfig {
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.GET, "/api/health", "/api/auth/csrf").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login").permitAll()
+                        // Прохождение по публичной ссылке: гость допускается, CSRF и сессия общие.
+                        .requestMatchers(HttpMethod.POST, "/api/public/surveys/*", "/api/public/surveys/*/submissions")
+                        .permitAll()
                         // Страница ошибки Spring Boot: иначе ошибка без входа (415, 500 и т. п.) превратилась бы в 401.
                         .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated())

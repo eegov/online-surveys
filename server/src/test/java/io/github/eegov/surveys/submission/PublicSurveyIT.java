@@ -1,0 +1,429 @@
+package io.github.eegov.surveys.submission;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.net.CookieManager;
+import java.net.CookiePolicy;
+import java.net.HttpCookie;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Боевые маршруты респондента {@code /api/public/surveys/{publicId}} через настоящий HTTP: сессии, cookie, CSRF,
+ * PostgreSQL. Подменены только часы форм, чтобы проверить истечение без ожидания.
+ */
+@Testcontainers
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(PublicSurveyIT.Clocks.class)
+class PublicSurveyIT {
+
+    private static final String BASE = "/api/public/surveys/";
+    private static final String QUESTION = "Секретный вопрос";
+    private static final String YES = "Вариант-да";
+    private static final String NO = "Вариант-нет";
+    private static final String TITLE = "Название-опроса";
+    private static final String AUTHOR = "author@example.com";
+    private static final int PARALLEL = 6;
+    private static final MutableClock CLOCK = new MutableClock();
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine");
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private JsonMapper jsonMapper;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    private long author;
+
+    @BeforeEach
+    void prepareAuthor() {
+        jdbc.update("delete from users");
+        author = jdbc.queryForObject("insert into users (email, password_hash) values (?, 'x') returning id",
+                Long.class, AUTHOR);
+    }
+
+    @Test
+    void guestOpensAndSubmitsWithCookiesAndRetryIsConfirmed() throws Exception {
+        String survey = survey("OPEN", null);
+        Browser guest = new Browser();
+
+        HttpResponse<String> opened = guest.post(BASE + survey, null);
+        assertThat(opened.statusCode()).isEqualTo(HttpStatus.OK.value());
+        JsonNode body = jsonMapper.readTree(opened.body());
+        assertThat(body.get("form").get("questions").get(0).get("text").asString()).isEqualTo(QUESTION);
+        assertThat(guest.cookie("JSESSIONID")).isNotNull();
+        assertThat(guest.cookie(BrowserLabels.COOKIE)).isNotNull();
+        String key = body.get("key").asString();
+
+        HttpResponse<String> accepted = guest.submit(survey, key, YES);
+        assertThat(accepted.statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertThat(jsonMapper.readTree(accepted.body()).get("accepted").asBoolean()).isTrue();
+        HttpResponse<String> lostAndRetried = guest.submit(survey, key, YES);
+        assertThat(lostAndRetried.statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertThat(lostAndRetried.body()).isEqualTo(accepted.body());
+        assertError(guest.submit(survey, key, NO), HttpStatus.CONFLICT, "ANSWERS_ALREADY_SUBMITTED");
+        assertThat(rows()).isOne();
+    }
+
+    @Test
+    void acceptedFormIsConfirmedAfterCloseAndAfterLimit() throws Exception {
+        String survey = survey("OPEN", 1);
+        Browser guest = new Browser();
+        String key = guest.open(survey);
+        assertThat(guest.submit(survey, key, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
+
+        assertThat(guest.submit(survey, key, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertDenied(guest.post(BASE + survey, null), SurveyDenial.LIMIT_REACHED);
+        jdbc.update("update survey set status = 'CLOSED' where public_id = ?", survey);
+        HttpResponse<String> afterClose = guest.submit(survey, key, YES);
+        assertThat(afterClose.statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertThat(jsonMapper.readTree(afterClose.body()).get("accepted").asBoolean()).isTrue();
+        assertDenied(guest.post(BASE + survey, null), SurveyDenial.CLOSED);
+        assertThat(rows()).isOne();
+    }
+
+    @Test
+    void newFormIsRejectedWhenSurveyClosesBeforeSubmit() throws Exception {
+        String survey = survey("OPEN", null);
+        Browser guest = new Browser();
+        String key = guest.open(survey);
+        jdbc.update("update survey set status = 'CLOSED' where public_id = ?", survey);
+
+        assertDenied(guest.submit(survey, key, YES), SurveyDenial.CLOSED);
+        assertThat(rows()).isZero();
+    }
+
+    @Test
+    void csrfIsRequiredAndNotReportedAsLoginRequired() throws Exception {
+        String survey = survey("AUTHENTICATED", null);
+        Browser guest = new Browser();
+
+        assertError(guest.postWithoutCsrf(BASE + survey), HttpStatus.FORBIDDEN, "CSRF_INVALID");
+        assertError(guest.postWithoutCsrf(BASE + survey + "/submissions"), HttpStatus.FORBIDDEN, "CSRF_INVALID");
+        assertDenied(guest.post(BASE + survey, null), SurveyDenial.LOGIN_REQUIRED);
+        assertThat(rows()).isZero();
+    }
+
+    @Test
+    void fourDenialsCarryOnlyCodeAndMessage() throws Exception {
+        String closed = survey("OPEN", null);
+        jdbc.update("update survey set status = 'CLOSED' where public_id = ?", closed);
+        String accounts = survey("AUTHENTICATED", null);
+        String limited = survey("OPEN", 1);
+        Browser guest = new Browser();
+        assertThat(guest.pass(limited, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
+
+        assertDenied(guest.post(BASE + UUID.randomUUID().toString().replace("-", ""), null), SurveyDenial.UNPUBLISHED);
+        assertDenied(guest.post(BASE + closed, null), SurveyDenial.CLOSED);
+        assertDenied(guest.post(BASE + accounts, null), SurveyDenial.LOGIN_REQUIRED);
+        assertDenied(guest.post(BASE + limited, null), SurveyDenial.LIMIT_REACHED);
+    }
+
+    @Test
+    void keyWorksOnlyInItsSessionAndSurvey() throws Exception {
+        String first = survey("OPEN", null);
+        String second = survey("OPEN", null);
+        Browser owner = new Browser();
+        Browser stranger = new Browser();
+        String key = owner.open(first);
+
+        assertError(stranger.submit(first, key, YES), HttpStatus.GONE, "FORM_EXPIRED");
+        assertError(owner.submit(second, key, YES), HttpStatus.GONE, "FORM_EXPIRED");
+        assertError(owner.submit(first, "A".repeat(key.length()), YES), HttpStatus.GONE, "FORM_EXPIRED");
+        assertError(owner.post(BASE + first + "/submissions", "{\"answers\": []}"), HttpStatus.GONE, "FORM_EXPIRED");
+        assertError(owner.post(BASE + first + "/submissions", "{\"key\": \"" + key + "\"}"),
+                HttpStatus.BAD_REQUEST, "VALIDATION_ERROR");
+        assertError(owner.post(BASE + first + "/submissions", "{not json"), HttpStatus.BAD_REQUEST, "VALIDATION_ERROR");
+        assertError(owner.post(BASE + first + "/submissions", "{\"key\": \"" + key + "\", \"answers\": []}"),
+                HttpStatus.BAD_REQUEST, "VALIDATION_ERROR");
+        assertThat(rows()).isZero();
+        assertThat(owner.submit(first, key, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
+    }
+
+    @Test
+    void accountSwitchAndLogoutDoNotReuseForm() throws Exception {
+        String survey = survey("AUTHENTICATED", null);
+        Browser member = new Browser();
+        member.signIn("first@example.com");
+        String key = member.open(survey);
+        member.signIn("second@example.com");
+
+        assertError(member.submit(survey, key, YES), HttpStatus.FORBIDDEN, "RESPONDENT_CHANGED");
+        String secondKey = member.open(survey);
+        assertThat(member.post("/api/auth/logout", null).statusCode()).isEqualTo(HttpStatus.NO_CONTENT.value());
+        member.refreshCsrf();
+        assertError(member.submit(survey, secondKey, YES), HttpStatus.GONE, "FORM_EXPIRED");
+        assertThat(rows()).isZero();
+    }
+
+    @Test
+    void storedRespondentFollowsAccessModeAndLimitCountsEachRespondent() throws Exception {
+        String open = survey("OPEN", 1);
+        String accounts = survey("AUTHENTICATED", 1);
+        Browser guest = new Browser();
+        Browser member = new Browser();
+        member.signIn("member@example.com");
+        long memberId = jdbc.queryForObject("select id from users where email = ?", Long.class,
+                "member@example.com");
+
+        assertThat(guest.pass(open, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertThat(member.pass(open, NO).statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertDenied(guest.post(BASE + open, null), SurveyDenial.LIMIT_REACHED);
+        assertThat(member.pass(accounts, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertDenied(member.post(BASE + accounts, null), SurveyDenial.LIMIT_REACHED);
+
+        List<Map<String, Object>> stored = jdbc.queryForList("select s.respondent_key, s.user_id, s.is_test,"
+                + " v.access_mode from submission s join survey v on v.id = s.survey_id order by s.id");
+        assertThat(stored).extracting(row -> row.get("access_mode")).containsExactly("OPEN", "OPEN", "AUTHENTICATED");
+        assertThat(stored.subList(0, 2)).allSatisfy(row -> {
+            assertThat((String) row.get("respondent_key")).matches("browser:[A-Za-z0-9_-]{43}");
+            assertThat(row.get("user_id")).isNull();
+            assertThat(row.get("is_test")).isEqualTo(false);
+        });
+        assertThat(stored.get(0).get("respondent_key")).isNotEqualTo(stored.get(1).get("respondent_key"));
+        assertThat(stored.get(2)).containsEntry("access_mode", "AUTHENTICATED")
+                .containsEntry("respondent_key", "user:" + memberId).containsEntry("user_id", memberId)
+                .containsEntry("is_test", false);
+    }
+
+    @Test
+    void formsAndConfirmationsExpire() throws Exception {
+        String survey = survey("OPEN", null);
+        Browser guest = new Browser();
+        String stale = guest.open(survey);
+        String sent = guest.open(survey);
+        assertThat(guest.submit(survey, sent, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
+
+        CLOCK.advance(SessionAttempts.FORM_TTL.plusSeconds(1));
+        assertError(guest.submit(survey, stale, YES), HttpStatus.GONE, "FORM_EXPIRED");
+        assertThat(guest.submit(survey, sent, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
+        CLOCK.advance(SessionAttempts.CONFIRMATION_TTL);
+        assertError(guest.submit(survey, sent, YES), HttpStatus.GONE, "FORM_EXPIRED");
+        assertThat(rows()).isOne();
+    }
+
+    @Test
+    void concurrentSubmitsOfOneFormSaveOnceAndLastAttemptIsSharedByOneForm() throws Exception {
+        String survey = survey("OPEN", null);
+        String limited = survey("OPEN", 1);
+        Browser guest = new Browser();
+        String key = guest.open(survey);
+        List<String> forms = new ArrayList<>();
+        for (int i = 0; i < PARALLEL; i++) {
+            forms.add(guest.open(limited));
+        }
+
+        List<CompletableFuture<HttpResponse<String>>> same = new ArrayList<>();
+        List<CompletableFuture<HttpResponse<String>>> rival = new ArrayList<>();
+        for (int i = 0; i < PARALLEL; i++) {
+            same.add(guest.submitAsync(survey, key, YES));
+            rival.add(guest.submitAsync(limited, forms.get(i), YES));
+        }
+
+        assertThat(same.stream().map(CompletableFuture::join)).allSatisfy(response ->
+                assertThat(response.statusCode()).isEqualTo(HttpStatus.OK.value()));
+        List<HttpResponse<String>> rivals = rival.stream().map(CompletableFuture::join).toList();
+        assertThat(rivals).filteredOn(r -> r.statusCode() == HttpStatus.OK.value()).hasSize(1);
+        assertThat(rivals).filteredOn(r -> r.statusCode() != HttpStatus.OK.value()).hasSize(PARALLEL - 1)
+                .allSatisfy(r -> assertDenied(r, SurveyDenial.LIMIT_REACHED));
+        assertThat(rows()).isEqualTo(2);
+    }
+
+    @Test
+    void onlyExactRespondentRoutesArePublic() throws Exception {
+        String survey = survey("OPEN", null);
+        long id = jdbc.queryForObject("select id from survey where public_id = ?", Long.class, survey);
+        Browser guest = new Browser();
+
+        assertError(guest.get(BASE + survey), HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
+        assertError(guest.post(BASE + survey + "/other", null), HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
+        assertError(guest.post(BASE + survey + "/submissions/x", null), HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
+        assertError(guest.post("/api/surveys/" + id + "/close", null), HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
+        assertError(guest.get("/api/surveys/" + id + "/publication"), HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
+        assertThat(jdbc.queryForObject("select status from survey where id = ?", String.class, id))
+                .isEqualTo("PUBLISHED");
+    }
+
+    private void assertDenied(HttpResponse<String> response, SurveyDenial denial) {
+        assertThat(response.statusCode()).isEqualTo(denial.status().value());
+        assertThat(jsonMapper.readValue(response.body(), Map.class))
+                .isEqualTo(Map.of("code", denial.code(), "message", denial.message()));
+        assertThat(response.body()).doesNotContain(QUESTION, YES, NO, TITLE, AUTHOR, "key", "form");
+        System.out.printf("evidence: %s %s%n", response.statusCode(), denial.code());
+    }
+
+    private void assertError(HttpResponse<String> response, HttpStatus status, String code) {
+        assertThat(response.statusCode()).isEqualTo(status.value());
+        assertThat(jsonMapper.readTree(response.body()).get("code").asString()).isEqualTo(code);
+        assertThat(response.body()).doesNotContain(QUESTION, YES, NO, TITLE, AUTHOR);
+        System.out.printf("evidence: %s %s%n", response.statusCode(), code);
+    }
+
+    private int rows() {
+        return jdbc.queryForObject("select count(*) from submission", Integer.class);
+    }
+
+    private String survey(String mode, Integer limit) {
+        String publicId = UUID.randomUUID().toString().replace("-", "");
+        long id = jdbc.queryForObject("insert into survey (author_id, title, status, access_mode, attempt_limit,"
+                + " public_id) values (?, ?, 'PUBLISHED', ?, ?, ?) returning id", Long.class, author, TITLE, mode,
+                limit, publicId);
+        long question = jdbc.queryForObject("insert into question (survey_id, position, type, text, required)"
+                + " values (?, 1, 'SINGLE_CHOICE', ?, true) returning id", Long.class, id, QUESTION);
+        jdbc.update("insert into answer_option (question_id, position, text) values (?, 1, ?), (?, 2, ?)",
+                question, YES, question, NO);
+        return publicId;
+    }
+
+    private URI uri(String path) {
+        return URI.create("http://localhost:" + port + path);
+    }
+
+    /** Те же {@link SubmissionAttempts}, но с управляемыми часами. */
+    @TestConfiguration
+    static class Clocks {
+
+        @Bean
+        @Primary
+        SubmissionAttempts clockedAttempts(SubmissionService service) {
+            return new SubmissionAttempts(service, CLOCK);
+        }
+    }
+
+    private static final class MutableClock extends Clock {
+
+        private volatile Instant now = Instant.now();
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+
+    private final class Browser {
+
+        private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
+        private final HttpClient client = HttpClient.newBuilder().cookieHandler(cookies).build();
+
+        Browser() throws IOException, InterruptedException {
+            refreshCsrf();
+        }
+
+        void refreshCsrf() throws IOException, InterruptedException {
+            assertThat(get("/api/auth/csrf").statusCode()).isEqualTo(HttpStatus.NO_CONTENT.value());
+        }
+
+        void signIn(String email) throws IOException, InterruptedException {
+            String credentials = jsonMapper.writeValueAsString(Map.of("email", email, "password", "secret-password"));
+            post("/api/auth/register", credentials);
+            assertThat(post("/api/auth/login", credentials).statusCode()).isEqualTo(HttpStatus.OK.value());
+        }
+
+        String open(String publicId) throws IOException, InterruptedException {
+            HttpResponse<String> opened = post(BASE + publicId, null);
+            assertThat(opened.statusCode()).isEqualTo(HttpStatus.OK.value());
+            return jsonMapper.readTree(opened.body()).get("key").asString();
+        }
+
+        HttpResponse<String> pass(String publicId, String option) throws IOException, InterruptedException {
+            return submit(publicId, open(publicId), option);
+        }
+
+        HttpResponse<String> submit(String publicId, String key, String option)
+                throws IOException, InterruptedException {
+            return post(BASE + publicId + "/submissions", body(publicId, key, option));
+        }
+
+        CompletableFuture<HttpResponse<String>> submitAsync(String publicId, String key, String option) {
+            return client.sendAsync(request(BASE + publicId + "/submissions", body(publicId, key, option), true),
+                    HttpResponse.BodyHandlers.ofString());
+        }
+
+        HttpResponse<String> get(String path) throws IOException, InterruptedException {
+            return client.send(HttpRequest.newBuilder(uri(path)).GET().build(), HttpResponse.BodyHandlers.ofString());
+        }
+
+        HttpResponse<String> post(String path, String json) throws IOException, InterruptedException {
+            return client.send(request(path, json, true), HttpResponse.BodyHandlers.ofString());
+        }
+
+        HttpResponse<String> postWithoutCsrf(String path) throws IOException, InterruptedException {
+            return client.send(request(path, "{}", false), HttpResponse.BodyHandlers.ofString());
+        }
+
+        String cookie(String name) {
+            return cookies.getCookieStore().get(uri("/")).stream().filter(cookie -> cookie.getName().equals(name))
+                    .map(HttpCookie::getValue).findFirst().orElse(null);
+        }
+
+        private String body(String publicId, String key, String option) {
+            Map<String, Object> chosen = jdbc.queryForMap("select o.id, o.question_id from answer_option o"
+                    + " join question q on q.id = o.question_id join survey s on s.id = q.survey_id"
+                    + " where s.public_id = ? and o.text = ?", publicId, option);
+            return "{\"key\": \"" + key + "\", \"answers\": [{\"questionId\": " + chosen.get("question_id")
+                    + ", \"optionId\": " + chosen.get("id") + "}]}";
+        }
+
+        private HttpRequest request(String path, String json, boolean csrf) {
+            HttpRequest.Builder builder = HttpRequest.newBuilder(uri(path));
+            if (csrf) {
+                builder.header("X-XSRF-TOKEN", String.valueOf(cookie("XSRF-TOKEN")));
+            }
+            if (json == null) {
+                return builder.POST(HttpRequest.BodyPublishers.noBody()).build();
+            }
+            return builder.header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(json)).build();
+        }
+    }
+}
