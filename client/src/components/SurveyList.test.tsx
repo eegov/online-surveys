@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { SurveyList, type SurveySummary } from './SurveyList';
 
@@ -17,7 +18,7 @@ function selectStatus(status: SurveySummary['status'] | '') {
 describe('список опросов автора', () => {
   it('показывает названия, состояния и число завершённых прохождений из входных данных', () => {
     const fetch = vi.spyOn(globalThis, 'fetch');
-    render(<SurveyList surveys={surveys} />);
+    render(<SurveyList surveys={surveys} />, { wrapper: MemoryRouter });
     const table = screen.getByRole('table', { name: 'Опросы автора' });
     expect(
       within(table).getByRole('columnheader', { name: 'Завершённые прохождения' }),
@@ -34,7 +35,7 @@ describe('список опросов автора', () => {
   });
 
   it.each(surveys)('отбирает состояние $status и возвращает все опросы', (survey) => {
-    render(<SurveyList surveys={surveys} />);
+    render(<SurveyList surveys={surveys} />, { wrapper: MemoryRouter });
     selectStatus(survey.status);
     expect(screen.getByRole('rowheader')).toHaveTextContent(survey.title);
     expect(screen.getByRole('status')).toHaveTextContent('Показано 1 из 3');
@@ -43,7 +44,7 @@ describe('список опросов автора', () => {
   });
 
   it('отличает отсутствие опросов от пустого результата фильтра', () => {
-    const { rerender } = render(<SurveyList surveys={[]} />);
+    const { rerender } = render(<SurveyList surveys={[]} />, { wrapper: MemoryRouter });
     expect(screen.getByRole('status')).toHaveTextContent('У вас пока нет опросов');
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     rerender(<SurveyList surveys={[surveys[0]]} />);
@@ -55,7 +56,7 @@ describe('список опросов автора', () => {
   });
 
   it('обновляет отфильтрованный список при изменении и удалении опросов', () => {
-    const { rerender } = render(<SurveyList surveys={surveys} />);
+    const { rerender } = render(<SurveyList surveys={surveys} />, { wrapper: MemoryRouter });
     selectStatus('PUBLISHED');
     rerender(
       <SurveyList surveys={[{ ...surveys[1], title: 'Новое расписание', completedCount: 13 }]} />,
@@ -69,7 +70,9 @@ describe('список опросов автора', () => {
   });
 
   it('оставляет оба опроса с одинаковыми названиями', () => {
-    render(<SurveyList surveys={[surveys[0], { ...surveys[1], title: surveys[0].title }]} />);
+    render(<SurveyList surveys={[surveys[0], { ...surveys[1], title: surveys[0].title }]} />, {
+      wrapper: MemoryRouter,
+    });
     expect(screen.getAllByRole('rowheader', { name: 'Выбор темы' })).toHaveLength(2);
   });
 });

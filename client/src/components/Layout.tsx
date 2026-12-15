@@ -55,7 +55,14 @@ export function Layout({ session, retry, recheck, onLogout }: Props) {
         <nav className="nav">
           <NavLink to="/">Главная</NavLink>
           {session.kind === 'guest' && <NavLink to="/login">Вход</NavLink>}
-          {confirmed && <NavLink to="/surveys">Мои опросы</NavLink>}
+          {confirmed && (
+            <>
+              <NavLink to="/surveys" end>
+                Мои опросы
+              </NavLink>
+              <NavLink to="/surveys/new">Создать опрос</NavLink>
+            </>
+          )}
         </nav>
         {confirmed && (
           <div className="account">
