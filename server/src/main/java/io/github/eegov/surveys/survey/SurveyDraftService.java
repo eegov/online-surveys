@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Создание, чтение, изменение названия и описания и удаление черновика опроса его автором.
+ * Создание, чтение, изменение названия, описания и режима доступа и удаление черновика опроса его автором.
  *
  * <p>Идентификатор автора передаёт вызывающий слой, которому он известен достоверно (например, из сессии
  * вошедшего пользователя); сервис ему доверяет и сам вход не проверяет. Опрос другого автора не отличается
@@ -34,10 +34,17 @@ public class SurveyDraftService {
     }
 
     public SurveyDraft create(Long authorId, String title, String description) {
+        return create(authorId, title, description, null);
+    }
+
+    public SurveyDraft create(Long authorId, String title, String description, AccessMode accessMode) {
         User author = users.findById(authorId)
                 .orElseThrow(() -> new IllegalArgumentException("Автор не найден: " + authorId));
         Survey survey = new Survey(author, validTitle(title));
         survey.setDescription(normalizedDescription(description));
+        if (accessMode != null) {
+            survey.setAccessMode(accessMode);
+        }
         Survey saved = surveys.saveAndFlush(survey);
         // Время создания перечитывается из базы: PostgreSQL хранит его с точностью до микросекунд.
         entityManager.refresh(saved);
@@ -50,9 +57,16 @@ public class SurveyDraftService {
     }
 
     public SurveyDraft update(Long authorId, Long surveyId, String title, String description) {
+        return update(authorId, surveyId, title, description, null);
+    }
+
+    public SurveyDraft update(Long authorId, Long surveyId, String title, String description, AccessMode accessMode) {
         Survey survey = ownDraft(authorId, surveyId, LockModeType.PESSIMISTIC_WRITE);
         survey.setTitle(validTitle(title));
         survey.setDescription(normalizedDescription(description));
+        if (accessMode != null) {
+            survey.setAccessMode(accessMode);
+        }
         return SurveyDraft.of(surveys.saveAndFlush(survey));
     }
 

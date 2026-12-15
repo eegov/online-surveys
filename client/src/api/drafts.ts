@@ -1,7 +1,8 @@
+import type { AccessMode } from '../components/AccessModeField';
 import { csrfToken, currentUser, SessionExpiredError } from './auth';
 import { exactId, isLongId } from './longId';
 
-export type DraftFields = { title: string; description: string | null };
+export type DraftFields = { title: string; description: string | null; accessMode?: AccessMode };
 export type Draft = DraftFields & { id: string };
 
 const base = '/api/surveys';
@@ -26,6 +27,11 @@ function checkStatus(response: Response, expected: number) {
   throw new Error('Неожиданный ответ сервера');
 }
 
+function readAccessMode(value: unknown): AccessMode | undefined {
+  if (value === undefined || value === 'OPEN' || value === 'AUTHENTICATED') return value;
+  throw new Error('Некорректный режим доступа');
+}
+
 async function readDraft(response: Response, expectedId?: string): Promise<Draft> {
   const data = JSON.parse(await response.text(), exactId);
   const id = data?.id;
@@ -38,7 +44,12 @@ async function readDraft(response: Response, expectedId?: string): Promise<Draft
   ) {
     throw new Error('Некорректный черновик');
   }
-  return { id: String(id), title: data.title, description: data.description };
+  return {
+    id: String(id),
+    title: data.title,
+    description: data.description,
+    accessMode: readAccessMode(data.accessMode),
+  };
 }
 
 export async function loadDraft(id: string, signal: AbortSignal) {
@@ -96,7 +107,10 @@ export async function saveDraft(
 ) {
   const response = await writeDraft(id, fields, userId, signal);
   checkStatus(response, id ? 200 : 201);
-  return readDraft(response, id);
+  const saved = await readDraft(response, id);
+  if (fields.accessMode && (saved.accessMode ?? 'OPEN') !== fields.accessMode)
+    throw new DraftError('Сервер не подтвердил режим доступа. Проверьте настройки опроса.');
+  return saved;
 }
 
 export async function deleteDraft(id: string, userId: number | string, signal: AbortSignal) {
