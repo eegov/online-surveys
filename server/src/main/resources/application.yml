@@ -13,3 +13,9 @@ spring:
 
 server:
   port: 8080
+  servlet:
+    session:
+      cookie:
+        # Cookie сессии недоступна JavaScript; с чужих сайтов уходит только при переходе по ссылке (GET).
+        http-only: true
+        same-site: lax
