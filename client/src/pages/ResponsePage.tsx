@@ -59,5 +59,8 @@ function Attempt({ publicId }: { publicId: string }) {
 
 export function ResponsePage({ sessionId }: { sessionId?: string | number }) {
   const { publicId } = useParams<'publicId'>();
+  // Округлённые id соседних аккаунтов могут дать один ключ React и оставить прежний ввод.
+  if (typeof sessionId === 'number' && !Number.isSafeInteger(sessionId))
+    return <p role="alert">Не удалось проверить аккаунт. Обновите страницу.</p>;
   return <Attempt key={JSON.stringify([publicId, sessionId])} publicId={publicId!} />;
 }
