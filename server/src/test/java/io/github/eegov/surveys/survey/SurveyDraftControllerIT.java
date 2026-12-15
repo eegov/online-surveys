@@ -7,6 +7,7 @@ import static java.net.HttpURLConnection.HTTP_FORBIDDEN;
 import static java.net.HttpURLConnection.HTTP_NOT_FOUND;
 import static java.net.HttpURLConnection.HTTP_NO_CONTENT;
 import static java.net.HttpURLConnection.HTTP_OK;
+import static java.net.HttpURLConnection.HTTP_PRECON_FAILED;
 import static java.net.HttpURLConnection.HTTP_UNAUTHORIZED;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -26,6 +27,8 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -273,6 +276,51 @@ class SurveyDraftControllerIT {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"POST", "PATCH", "DELETE"})
+    void sessionChangedAfterMeRejectsWrite(String method) throws Exception {
+        Browser alice = registeredAndLoggedIn(ALICE);
+        String expected = jsonMapper.readTree(alice.get("/api/auth/me").body()).get("id").asString();
+        Browser bob = registeredAndLoggedIn(BOB);
+        SurveyDraft draft = read(bob.post("/api/surveys", draftBody("Оригинал", "Б")), SurveyDraft.class);
+
+        bob.expectedIds = List.of(expected);
+        assertError(bob.writeDraft(method, draft.id()), HTTP_PRECON_FAILED, "SESSION_CHANGED", "Аккаунт изменился");
+        assertThat(count("select count(*) from survey")).isOne();
+        assertThat(read(bob.get("/api/surveys/" + draft.id()), SurveyDraft.class)).isEqualTo(draft);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"POST", "PATCH", "DELETE"})
+    void requiresExactlyOneCanonicalUserId(String method) throws Exception {
+        Browser alice = registeredAndLoggedIn(ALICE);
+        SurveyDraft draft = read(alice.post("/api/surveys", draftBody("Оригинал", "А")), SurveyDraft.class);
+        String id = alice.expectedIds.getFirst();
+        for (List<String> values : List.of(List.<String>of(), List.of(""), List.of("0"), List.of("-1"),
+                List.of("+" + id), List.of("0" + id), List.of("1.0"), List.of("9223372036854775808"),
+                List.of(id, id), List.of(id + "," + id), List.of(id, "42"))) {
+            alice.expectedIds = values;
+            assertError(alice.writeDraft(method, draft.id()), HTTP_BAD_REQUEST, "VALIDATION_ERROR",
+                    "Некорректный идентификатор аккаунта");
+        }
+        alice.expectedIds = List.of(Long.toString(Long.MAX_VALUE));
+        assertError(alice.writeDraft(method, draft.id()), HTTP_PRECON_FAILED, "SESSION_CHANGED", "Аккаунт изменился");
+        assertThat(count("select count(*) from survey")).isOne();
+        assertThat(read(alice.get("/api/surveys/" + draft.id()), SurveyDraft.class)).isEqualTo(draft);
+    }
+
+    @Test
+    void rejectsBlankBomTitleAndPreservesOrdinaryDraft() throws Exception {
+        Browser alice = registeredAndLoggedIn(ALICE);
+        SurveyDraft draft = read(alice.post("/api/surveys", draftBody("Обычный", "Описание")), SurveyDraft.class);
+        assertError(alice.post("/api/surveys", draftBody("\uFEFF", null)),
+                HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Укажите название опроса");
+        assertError(alice.patch("/api/surveys/" + draft.id(), draftBody(" \uFEFF\u00A0", null)),
+                HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Укажите название опроса");
+        assertThat(count("select count(*) from survey")).isOne();
+        assertThat(read(alice.get("/api/surveys/" + draft.id()), SurveyDraft.class)).isEqualTo(draft);
+    }
+
     private Long createSurveyWithStatus(String authorEmail, String title, SurveyStatus status) {
         User author = users.findByEmail(authorEmail).orElseThrow();
         Survey survey = new Survey(author, title);
@@ -290,6 +338,7 @@ class SurveyDraftControllerIT {
         String credentials = jsonMapper.writeValueAsString(Map.of("email", email, "password", PASSWORD));
         assertThat(browser.post("/api/auth/register", credentials).statusCode()).isEqualTo(HTTP_CREATED);
         assertThat(browser.post("/api/auth/login", credentials).statusCode()).isEqualTo(HTTP_OK);
+        browser.expectedIds = List.of(users.findByEmail(email).orElseThrow().getId().toString());
         return browser;
     }
 
@@ -320,6 +369,19 @@ class SurveyDraftControllerIT {
 
         private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
         private final HttpClient client = HttpClient.newBuilder().cookieHandler(cookies).build();
+
+        private List<String> expectedIds = List.of();
+
+        HttpResponse<String> writeDraft(String method, long id) throws IOException, InterruptedException {
+            String path = "/api/surveys/" + id;
+            String body = draftBody("Изменено", null);
+            return switch (method) {
+                case "POST" -> post("/api/surveys", body);
+                case "PATCH" -> patch(path, body);
+                case "DELETE" -> delete(path);
+                default -> throw new IllegalArgumentException(method);
+            };
+        }
 
         void fetchCsrfToken() throws IOException, InterruptedException {
             assertThat(get("/api/auth/csrf").statusCode()).isEqualTo(HTTP_NO_CONTENT);
@@ -353,6 +415,7 @@ class SurveyDraftControllerIT {
 
         HttpResponse<String> deleteWithToken(String path, String csrfToken) throws IOException, InterruptedException {
             HttpRequest.Builder request = HttpRequest.newBuilder(uri(path)).DELETE();
+            expectedIds.forEach(value -> request.header("X-Expected-User-Id", value));
             if (csrfToken != null) {
                 request.header("X-XSRF-TOKEN", csrfToken);
             }
@@ -364,6 +427,7 @@ class SurveyDraftControllerIT {
             HttpRequest.Builder request = HttpRequest.newBuilder(uri(path))
                     .header("Content-Type", "application/json")
                     .method(method, HttpRequest.BodyPublishers.ofString(json));
+            expectedIds.forEach(value -> request.header("X-Expected-User-Id", value));
             if (csrfToken != null) {
                 request.header("X-XSRF-TOKEN", csrfToken);
             }

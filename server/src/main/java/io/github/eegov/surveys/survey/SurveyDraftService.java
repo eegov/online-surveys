@@ -111,7 +111,7 @@ public class SurveyDraftService {
     }
 
     private static boolean isTitleSpace(char character) {
-        return Character.isWhitespace(character) || Character.isSpaceChar(character);
+        return character == '\uFEFF' || Character.isWhitespace(character) || Character.isSpaceChar(character);
     }
 
     /** Пустое описание хранится как его отсутствие. */

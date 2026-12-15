@@ -19,6 +19,12 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class SurveyDraftExceptionHandler {
 
+    @ExceptionHandler(DraftSessionChangedException.class)
+    @ResponseStatus(HttpStatus.PRECONDITION_FAILED)
+    public ErrorResponse sessionChanged() {
+        return new ErrorResponse("SESSION_CHANGED", "Аккаунт изменился");
+    }
+
     @ExceptionHandler(SurveyNotFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public ErrorResponse notFound() {
