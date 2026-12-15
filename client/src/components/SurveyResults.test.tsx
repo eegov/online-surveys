@@ -12,9 +12,9 @@ const results: SurveyResultsData = {
       type: 'MULTIPLE_CHOICE',
       percentageBase: 'ANSWERS',
       distribution: [
-        { text: 'Повести', count: 2, percentage: 50 },
-        { text: 'Романы', count: 1, percentage: 25 },
-        { text: 'Другое', count: 1, percentage: 25 },
+        { kind: 'OPTION', optionId: 1, text: 'Повести', count: 2, percentage: 50 },
+        { kind: 'OPTION', optionId: 2, text: 'Романы', count: 1, percentage: 25 },
+        { kind: 'OTHER', optionId: null, text: 'Другое', count: 1, percentage: 25 },
       ],
       otherAnswers: ['Стихи'],
     },
@@ -24,10 +24,10 @@ const results: SurveyResultsData = {
       type: 'SINGLE_CHOICE',
       percentageBase: 'SUBMISSIONS',
       distribution: [
-        { text: 'Один', count: 1, percentage: 33.34 },
-        { text: 'Два', count: 1, percentage: 33.33 },
-        { text: 'Три', count: 1, percentage: 33.33 },
-        { text: 'Больше трёх', count: 0, percentage: 0 },
+        { kind: 'OPTION', optionId: 3, text: 'Один', count: 1, percentage: 33.34 },
+        { kind: 'OPTION', optionId: 4, text: 'Два', count: 1, percentage: 33.33 },
+        { kind: 'OPTION', optionId: 5, text: 'Три', count: 1, percentage: 33.33 },
+        { kind: 'OPTION', optionId: 6, text: 'Больше трёх', count: 0, percentage: 0 },
       ],
     },
     {
@@ -101,6 +101,51 @@ describe('Распределения и ответы', () => {
   });
 });
 
+describe('Пропуски', () => {
+  it.each([
+    [1, '1 пропуск'],
+    [2, '2 пропуска'],
+    [5, '5 пропусков'],
+    [11, '11 пропусков'],
+    [21, '21 пропуск'],
+  ] as const)('различает пропуск и вариант «Без ответа» при количестве %s', (count, label) => {
+    const { container } = ready({
+      title: 'Встреча',
+      completedCount: count + 2,
+      questions: [
+        {
+          id: 8,
+          text: 'Когда вам удобно?',
+          type: 'SINGLE_CHOICE',
+          percentageBase: 'SUBMISSIONS',
+          distribution: [
+            { kind: 'OPTION', optionId: 7, text: 'Без ответа', count: 1, percentage: 33.34 },
+            { kind: 'OTHER', optionId: null, text: 'Другое', count: 1, percentage: 33.33 },
+            {
+              kind: 'SKIPPED',
+              optionId: null,
+              text: 'Без ответа (пропуск)',
+              count,
+              percentage: 33.33,
+            },
+          ],
+        },
+      ],
+    });
+    const [option, other, skipped] = screen.getAllByRole('definition');
+    expect(option).toHaveTextContent('1 ответ');
+    expect(other).toHaveTextContent('1 ответ');
+    expect(within(skipped).getByText(label)).toBeInTheDocument();
+    expect(skipped).toHaveTextContent('33,33 %');
+    const bars = container.querySelectorAll<HTMLElement>('dd[aria-hidden="true"] > div');
+    expect(bars[2].style.width).toBe('33.33%');
+    expect(screen.getAllByRole('term').map((term) => term.textContent)).toEqual([
+      'Без ответа',
+      'Другое',
+      'Без ответа (пропуск)',
+    ]);
+  });
+});
 describe('Смена опроса', () => {
   it('при замене данных целиком обновляет диаграмму и убирает старые ответы', () => {
     const { rerender } = ready();
@@ -116,7 +161,9 @@ describe('Смена опроса', () => {
               type: 'SINGLE_CHOICE',
               text: 'Придёте?',
               percentageBase: 'SUBMISSIONS',
-              distribution: [{ text: 'Да', count: 1, percentage: 100 }],
+              distribution: [
+                { kind: 'OPTION', optionId: 7, text: 'Да', count: 1, percentage: 100 },
+              ],
             },
           ],
         }}

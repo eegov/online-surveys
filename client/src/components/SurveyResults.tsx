@@ -1,11 +1,11 @@
 import styles from './SurveyResults.module.css';
 
-interface DistributionRow {
+type DistributionRow = {
   text: string;
   count: number;
   // Проценты от 0 до 100 приходят с сервера вместе с основанием расчёта.
   percentage: number;
-}
+} & ({ kind: 'OPTION'; optionId: number } | { kind: 'OTHER' | 'SKIPPED'; optionId: null });
 
 interface ChoiceResult {
   type: 'SINGLE_CHOICE' | 'MULTIPLE_CHOICE';
@@ -61,11 +61,15 @@ function Distribution({ result }: { result: ChoiceResult }) {
               : 'Доля от числа ответов'}
           </p>
           <dl className={styles.chart}>
-            {distribution.map(({ text, count, percentage }, index) => (
-              <div key={index} className={styles.row}>
+            {distribution.map(({ text, count, percentage, kind, optionId }) => (
+              <div key={optionId ?? kind} className={styles.row}>
                 <dt>{text}</dt>
                 <dd className={styles.values}>
-                  <span>{quantity(count, 'ответ', 'ответа', 'ответов')}</span>
+                  <span>
+                    {kind === 'SKIPPED'
+                      ? quantity(count, 'пропуск', 'пропуска', 'пропусков')
+                      : quantity(count, 'ответ', 'ответа', 'ответов')}
+                  </span>
                   <strong>{number.format(percentage)}&nbsp;%</strong>
                 </dd>
                 <dd className={styles.track} aria-hidden="true">
