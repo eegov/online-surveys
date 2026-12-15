@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Navigate, Outlet, Route, Routes } from 'react-router';
+import { Navigate, Outlet, Route, Routes, useMatch } from 'react-router';
 import { Layout } from './components/Layout';
 import { ResponsePage } from './pages/ResponsePage';
 import { AuthPage } from './pages/AuthPage';
@@ -21,13 +21,24 @@ function LoginRoute({ session, checkSession }: { session: Session; checkSession:
 }
 
 export default function App() {
-  const { session, checkSession, onLogout, onUnauthorized } = useSession();
+  const { session, checkSession, onLogout, onUnauthorized, recheckSession } = useSession(
+    !!useMatch('/s/:publicId'),
+  );
   const signedIn = session.kind === 'authenticated';
   const ready = signedIn || session.kind === 'guest';
 
   return (
     <Routes>
-      <Route element={<Layout session={session} retry={checkSession} onLogout={onLogout} />}>
+      <Route
+        element={
+          <Layout
+            session={session}
+            retry={checkSession}
+            recheck={recheckSession}
+            onLogout={onLogout}
+          />
+        }
+      >
         <Route index element={<HomePage />} />
         <Route
           path="login"
