@@ -20,7 +20,7 @@ function LoginRoute({ session, checkSession }: { session: Session; checkSession:
 }
 
 export default function App() {
-  const { session, checkSession, onLogout } = useSession();
+  const { session, checkSession, onLogout, recheckSession } = useSession();
   const signedIn = session.kind === 'authenticated';
   const ready = signedIn || session.kind === 'guest';
 
@@ -41,7 +41,11 @@ export default function App() {
             path="surveys/:id/publication"
             element={
               signedIn ? (
-                <SurveyPublicationPage key={session.user.id} onExpired={onLogout} />
+                <SurveyPublicationPage
+                  key={session.user.id}
+                  onExpired={onLogout}
+                  onAccessLost={recheckSession}
+                />
               ) : (
                 <Navigate to="/login" replace />
               )

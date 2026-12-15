@@ -219,3 +219,185 @@ describe('SurveyPublicationSection: повторный клик, отмена, �
     expect(await screen.findByRole('heading', { name: 'Вход' })).toBeVisible();
   });
 });
+
+describe('регрессии reviewer-d15-005: обрыв тела 200, сбой GET и CSRF (дефект 2)', () => {
+  it.each([
+    ['publish', draft, 'Опубликовать опрос', published, 'Опубликован'],
+    ['close', published, 'Закрыть приём ответов', closed, 'Закрыт'],
+    ['reopen', closed, 'Открыть приём снова', published, 'Опубликован'],
+  ] as const)(
+    'при обрыве тела 200 для %s сверяет статус через GET без повтора POST',
+    async (action, initial, buttonLabel, after, expectedLabel) => {
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(jsonResponse(initial))
+        .mockImplementationOnce(async () => csrfResponse())
+        .mockResolvedValueOnce(
+          new Response('{"surveyId":42,"status":', {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+        .mockResolvedValueOnce(jsonResponse(after));
+
+      render(<SurveyPublicationSection surveyId="42" onExpired={vi.fn()} />);
+      fireEvent.click(await screen.findByRole('button', { name: buttonLabel }));
+
+      expect(await screen.findByText(expectedLabel)).toBeVisible();
+      expect(screen.getByDisplayValue(`${window.location.origin}/s/${pubId}`)).toBeVisible();
+      expect(screen.getByRole('status')).toHaveTextContent('Ответ сервера был потерян');
+      const postCalls = fetchMock.mock.calls.filter(
+        ([url, init]) => url === `${baseUrl}/${action}` && init?.method === 'POST',
+      );
+      expect(postCalls).toHaveLength(1);
+    },
+  );
+
+  it('при сбое контрольного GET после обрыва тела 200 сообщает ошибку без повтора POST', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse(published))
+      .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(new Response('{', { status: 200 }))
+      .mockResolvedValueOnce(new Response('db-down', { status: 500 }));
+
+    render(<SurveyPublicationSection surveyId="42" onExpired={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Закрыть приём ответов' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'не удалось проверить актуальное состояние',
+    );
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('отличает сбой GET /csrf до POST от потери ответа на переход', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse(draft))
+      .mockResolvedValueOnce(new Response(null, { status: 500 }));
+
+    render(<SurveyPublicationSection surveyId="42" onExpired={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Опубликовать опрос' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось подготовить запрос');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('регрессии reviewer-d15-005: потеря доступа и смена пользователя (дефект 3)', () => {
+  it('при 404 после ранее загруженной ссылки убирает старую ссылку, копирование и перепроверяет сессию', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ id: 1, email: 'author-a@example.test' }))
+      .mockResolvedValueOnce(jsonResponse(published))
+      .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ code: 'SURVEY_NOT_FOUND', message: 'Опрос не найден' }, 404),
+      )
+      .mockResolvedValueOnce(jsonResponse({ id: 2, email: 'author-b@example.test' }))
+      .mockResolvedValueOnce(
+        jsonResponse({ code: 'SURVEY_NOT_FOUND', message: 'Опрос не найден' }, 404),
+      );
+
+    render(
+      <MemoryRouter initialEntries={['/surveys/42/publication']}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByDisplayValue(`${window.location.origin}/s/${pubId}`)).toBeVisible();
+    expect(screen.getByText('author-a@example.test')).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть приём ответов' }));
+
+    await waitFor(() => expect(screen.getByText('author-b@example.test')).toBeVisible());
+    expect(
+      screen.queryByDisplayValue(`${window.location.origin}/s/${pubId}`),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Копировать ссылку' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Опрос не найден');
+    expect(fetchMock.mock.calls.filter(([u]) => u === '/api/auth/me')).toHaveLength(2);
+  });
+
+  it('при смене пользователя во время незавершённого POST отменяет запрос и не показывает чужую ссылку', async () => {
+    let finishPost!: (value: Response) => void;
+    const pendingPost = new Promise<Response>((resolve) => {
+      finishPost = resolve;
+    });
+    let postSignal: AbortSignal | undefined;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/auth/me') return jsonResponse({ id: 1, email: 'a@example.test' });
+      if (url === csrfUrl) return csrfResponse();
+      if (url === `${baseUrl}/publication`) return jsonResponse(draft);
+      if (url === `${baseUrl}/publish`) {
+        postSignal = init?.signal ?? undefined;
+        return pendingPost;
+      }
+      if (url === '/api/auth/logout') return new Response(null, { status: 204 });
+      return new Response(null, { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/surveys/42/publication']}>
+        <App />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Опубликовать опрос' }));
+    await waitFor(() => expect(postSignal).toBeDefined());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Выйти' }));
+    expect(await screen.findByRole('heading', { name: 'Вход' })).toBeVisible();
+    expect(postSignal?.aborted).toBe(true);
+
+    finishPost(jsonResponse(published));
+    expect(
+      screen.queryByDisplayValue(`${window.location.origin}/s/${pubId}`),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe('регрессии reviewer-d15-005: границы валидации ответа и блокировка публикации', () => {
+  it.each([
+    { ...published, surveyId: 99 },
+    { ...published, publicPath: '/s/other-token' },
+    { ...published, surveyId: Number.MAX_SAFE_INTEGER + 1 },
+  ])('отклоняет некорректный ответ GET публикации #%#', async (badPayload) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse(badPayload));
+    render(<SurveyPublicationSection surveyId="42" onExpired={vi.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Некорректный ответ сервера');
+  });
+
+  it('при неожиданном статусе в 200 после POST сверяет состояние через GET и блокирует публикацию при причине', async () => {
+    const onPublicationChange = vi.fn();
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse(draft))
+      .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(jsonResponse(draft))
+      .mockResolvedValueOnce(jsonResponse(published));
+
+    const { rerender } = render(
+      <SurveyPublicationSection
+        surveyId="42"
+        onExpired={vi.fn()}
+        publishBlockedReason="Сначала сохраните изменения опроса."
+        onPublicationChange={onPublicationChange}
+      />,
+    );
+    const btn = await screen.findByRole('button', { name: 'Опубликовать опрос' });
+    expect(btn).toBeDisabled();
+    expect(screen.getByText('Сначала сохраните изменения опроса.')).toBeVisible();
+
+    rerender(
+      <SurveyPublicationSection
+        surveyId="42"
+        onExpired={vi.fn()}
+        onPublicationChange={onPublicationChange}
+      />,
+    );
+    expect(btn).toBeEnabled();
+    fireEvent.click(btn);
+    expect(await screen.findByText('Опубликован')).toBeVisible();
+    await waitFor(() => expect(onPublicationChange).toHaveBeenLastCalledWith(published));
+  });
+});

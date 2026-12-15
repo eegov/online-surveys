@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { currentUser, type User } from './api/auth';
 
 export type Session =
@@ -9,6 +9,7 @@ export type Session =
 
 export function useSession() {
   const [session, setSession] = useState<Session>({ kind: 'checking' });
+  const recheckRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (session.kind !== 'checking') return;
@@ -24,9 +25,43 @@ export function useSession() {
     return () => controller.abort();
   }, [session]);
 
-  return {
-    session,
-    checkSession: () => setSession({ kind: 'checking' }),
-    onLogout: () => setSession({ kind: 'guest' }),
-  };
+  useEffect(() => () => recheckRef.current?.abort(), []);
+
+  const checkSession = useCallback(() => {
+    recheckRef.current?.abort();
+    recheckRef.current = null;
+    setSession({ kind: 'checking' });
+  }, []);
+
+  const onLogout = useCallback(() => {
+    recheckRef.current?.abort();
+    recheckRef.current = null;
+    setSession({ kind: 'guest' });
+  }, []);
+
+  const recheckSession = useCallback(() => {
+    recheckRef.current?.abort();
+    const controller = new AbortController();
+    recheckRef.current = controller;
+    currentUser(controller.signal)
+      .then((user) => {
+        if (controller.signal.aborted) return;
+        if (!user) {
+          setSession({ kind: 'guest' });
+          return;
+        }
+        setSession((prev) =>
+          prev.kind === 'authenticated' &&
+          prev.user.id === user.id &&
+          prev.user.email === user.email
+            ? prev
+            : { kind: 'authenticated', user },
+        );
+      })
+      .catch(() => {
+        // Не сбрасываем текущую ошибку экрана при сетевом сбое фоновой перепроверки.
+      });
+  }, []);
+
+  return { session, checkSession, onLogout, recheckSession };
 }

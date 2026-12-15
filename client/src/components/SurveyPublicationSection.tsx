@@ -10,6 +10,7 @@ import {
 import {
   buildRespondentUrl,
   expectedStatusFor,
+  isPublicationAccessLost,
   isPublicationSessionExpired,
   loadPublication,
   PublicationApiError,
@@ -24,6 +25,11 @@ import styles from './SurveyPublicationSection.module.css';
 interface SurveyPublicationSectionProps {
   surveyId: string;
   onExpired: () => void;
+  onAccessLost?: () => void;
+  disabled?: boolean;
+  publishBlockedReason?: string;
+  onPublicationChange?: (publication: SurveyPublication | null) => void;
+  onBusyChange?: (busy: boolean) => void;
 }
 
 type ReadyState = {
@@ -79,6 +85,20 @@ function patchReady(
   );
 }
 
+function clearOnAccessLost(
+  surveyId: string,
+  error: unknown,
+  setState: Dispatch<SetStateAction<SectionState>>,
+  onAccessLost?: () => void,
+) {
+  setState({
+    surveyId,
+    status: 'error',
+    message: publicationMessage(error, 'Опрос не найден.'),
+  });
+  onAccessLost?.();
+}
+
 function applyReconciledState(
   surveyId: string,
   action: PublicationAction,
@@ -101,14 +121,23 @@ function applyReconciledState(
   patchReady(setState, surveyId, { publication: fresh, busy: false, error: detail, notice: '' });
 }
 
-async function reconcileAfterFailure(
-  surveyId: string,
-  action: PublicationAction,
-  error: unknown,
-  signal: AbortSignal,
-  onExpired: () => void,
-  setState: Dispatch<SetStateAction<SectionState>>,
-) {
+interface ActionDeps {
+  surveyId: string;
+  action: PublicationAction;
+  onExpired: () => void;
+  onAccessLost?: () => void;
+  onBusyChange?: (busy: boolean) => void;
+  setState: Dispatch<SetStateAction<SectionState>>;
+  busyRef: MutableRefObject<boolean>;
+  controllerRef: MutableRefObject<AbortController | null>;
+}
+
+async function reconcileAfterFailure(deps: ActionDeps, error: unknown, signal: AbortSignal) {
+  const { surveyId, action, onExpired, onAccessLost, setState } = deps;
+  if (isPublicationAccessLost(error)) {
+    clearOnAccessLost(surveyId, error, setState, onAccessLost);
+    return;
+  }
   const needsSync = error instanceof PublicationApiError && (error.conflict || error.uncertain);
   if (!needsSync) {
     patchReady(setState, surveyId, {
@@ -118,7 +147,6 @@ async function reconcileAfterFailure(
     });
     return;
   }
-
   try {
     const fresh = await loadPublication(surveyId, signal);
     if (!signal.aborted) applyReconciledState(surveyId, action, error, fresh, setState);
@@ -126,6 +154,10 @@ async function reconcileAfterFailure(
     if (signal.aborted) return;
     if (isPublicationSessionExpired(reloadError)) {
       onExpired();
+      return;
+    }
+    if (isPublicationAccessLost(reloadError)) {
+      clearOnAccessLost(surveyId, reloadError, setState, onAccessLost);
       return;
     }
     patchReady(setState, surveyId, {
@@ -137,24 +169,10 @@ async function reconcileAfterFailure(
   }
 }
 
-interface ActionDeps {
-  surveyId: string;
-  action: PublicationAction;
-  onExpired: () => void;
-  setState: Dispatch<SetStateAction<SectionState>>;
-  busyRef: MutableRefObject<boolean>;
-  controllerRef: MutableRefObject<AbortController | null>;
-}
-
-async function executeAction({
-  surveyId,
-  action,
-  onExpired,
-  setState,
-  busyRef,
-  controllerRef,
-}: ActionDeps) {
+async function executeAction(deps: ActionDeps) {
+  const { surveyId, action, onExpired, onBusyChange, setState, busyRef, controllerRef } = deps;
   busyRef.current = true;
+  onBusyChange?.(true);
   patchReady(setState, surveyId, { busy: true, error: '', notice: '' });
   const controller = new AbortController();
   controllerRef.current = controller;
@@ -174,27 +192,47 @@ async function executeAction({
       onExpired();
       return;
     }
-    await reconcileAfterFailure(surveyId, action, error, controller.signal, onExpired, setState);
+    await reconcileAfterFailure(deps, error, controller.signal);
   } finally {
     if (controllerRef.current === controller) {
       controllerRef.current = null;
       busyRef.current = false;
+      onBusyChange?.(false);
     }
   }
 }
 
-function usePublication(surveyId: string, onExpired: () => void) {
-  const [state, setState] = useState<SectionState>({ surveyId, status: 'loading' });
-  const [reloadCount, setReloadCount] = useState(0);
-  const busyRef = useRef(false);
-  const controllerRef = useRef<AbortController | null>(null);
+interface CallbackRefs {
+  onExpired: () => void;
+  onAccessLost?: () => void;
+  onBusyChange?: (busy: boolean) => void;
+}
 
+interface LoadDeps {
+  surveyId: string;
+  reloadCount: number;
+  callbacksRef: MutableRefObject<CallbackRefs>;
+  setState: Dispatch<SetStateAction<SectionState>>;
+  busyRef: MutableRefObject<boolean>;
+  controllerRef: MutableRefObject<AbortController | null>;
+}
+
+function useLoadPublication({
+  surveyId,
+  reloadCount,
+  callbacksRef,
+  setState,
+  busyRef,
+  controllerRef,
+}: LoadDeps) {
   useEffect(() => {
     controllerRef.current?.abort();
     controllerRef.current = null;
     busyRef.current = false;
+    callbacksRef.current.onBusyChange?.(false);
 
     const controller = new AbortController();
+    const stopBusy = callbacksRef.current.onBusyChange;
     let active = true;
     loadPublication(surveyId, controller.signal)
       .then((publication) => {
@@ -204,7 +242,7 @@ function usePublication(surveyId: string, onExpired: () => void) {
       .catch((error: unknown) => {
         if (!active || controller.signal.aborted) return;
         if (isPublicationSessionExpired(error)) {
-          onExpired();
+          callbacksRef.current.onExpired();
           return;
         }
         setState({
@@ -212,6 +250,9 @@ function usePublication(surveyId: string, onExpired: () => void) {
           status: 'error',
           message: publicationMessage(error, 'Не удалось загрузить состояние публикации.'),
         });
+        if (reloadCount > 0 && isPublicationAccessLost(error)) {
+          callbacksRef.current.onAccessLost?.();
+        }
       });
 
     return () => {
@@ -220,21 +261,68 @@ function usePublication(surveyId: string, onExpired: () => void) {
       controllerRef.current?.abort();
       controllerRef.current = null;
       busyRef.current = false;
+      stopBusy?.(false);
     };
-  }, [surveyId, reloadCount, onExpired]);
+  }, [surveyId, reloadCount, callbacksRef, setState, busyRef, controllerRef]);
+}
+
+function usePublication(props: SurveyPublicationSectionProps) {
+  const {
+    surveyId,
+    onExpired,
+    onAccessLost,
+    disabled = false,
+    publishBlockedReason,
+    onPublicationChange,
+    onBusyChange,
+  } = props;
+  const [state, setState] = useState<SectionState>({ surveyId, status: 'loading' });
+  const [reloadCount, setReloadCount] = useState(0);
+  const busyRef = useRef(false);
+  const controllerRef = useRef<AbortController | null>(null);
+  const callbacksRef = useRef<CallbackRefs>({ onExpired, onAccessLost, onBusyChange });
+  useEffect(() => {
+    callbacksRef.current = { onExpired, onAccessLost, onBusyChange };
+  });
+
+  useLoadPublication({
+    surveyId,
+    reloadCount,
+    callbacksRef,
+    setState,
+    busyRef,
+    controllerRef,
+  });
 
   const current: SectionState =
     state.surveyId === surveyId ? state : { surveyId, status: 'loading' };
+  const publication = current.status === 'ready' ? current.publication : null;
+
+  useEffect(() => {
+    onPublicationChange?.(publication);
+  }, [publication, onPublicationChange]);
+
+  useEffect(() => () => onPublicationChange?.(null), [onPublicationChange]);
 
   function refresh() {
-    if (busyRef.current) return;
+    if (busyRef.current || disabled) return;
     setState({ surveyId, status: 'loading' });
     setReloadCount((count) => count + 1);
   }
 
   function trigger(action: PublicationAction) {
-    if (busyRef.current || current.status !== 'ready') return;
-    void executeAction({ surveyId, action, onExpired, setState, busyRef, controllerRef });
+    if (busyRef.current || disabled || current.status !== 'ready') return;
+    if (action === 'publish' && publishBlockedReason) return;
+    void executeAction({
+      surveyId,
+      action,
+      onExpired,
+      onAccessLost,
+      onBusyChange,
+      setState,
+      busyRef,
+      controllerRef,
+    });
   }
 
   async function copyLink(fullUrl: string) {
@@ -281,13 +369,34 @@ function PublicationLink({
   );
 }
 
+function PublicationFeedback({ error, notice }: { error: string; notice: string }) {
+  return (
+    <>
+      {error && (
+        <p role="alert" className={styles.error}>
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className={styles.notice}>
+          {notice}
+        </p>
+      )}
+    </>
+  );
+}
+
 function PublicationControls({
   ready,
+  disabled,
+  publishBlockedReason,
   refresh,
   trigger,
   copyLink,
 }: {
   ready: ReadyState;
+  disabled: boolean;
+  publishBlockedReason?: string;
   refresh: () => void;
   trigger: (action: PublicationAction) => void;
   copyLink: (url: string) => void;
@@ -295,6 +404,9 @@ function PublicationControls({
   const { publication, busy } = ready;
   const fullUrl = publication.publicPath ? buildRespondentUrl(publication.publicPath) : null;
   const primary = primaryActionConfig[publication.status];
+  const publishBlocked = publication.status === 'DRAFT' && Boolean(publishBlockedReason);
+  const hintText = publishBlocked ? publishBlockedReason : primary.hint;
+  const locked = busy || disabled;
 
   return (
     <>
@@ -304,38 +416,30 @@ function PublicationControls({
           {statusLabels[publication.status]}
         </span>
       </p>
-      {primary.hint && <p className={styles.hint}>{primary.hint}</p>}
+      {hintText && <p className={styles.hint}>{hintText}</p>}
       {fullUrl && <PublicationLink fullUrl={fullUrl} busy={busy} onCopy={copyLink} />}
       <div className={styles.actions}>
         <button
           type="button"
           className={styles.primary}
-          disabled={busy}
+          disabled={locked || publishBlocked}
           onClick={() => trigger(primary.action)}
         >
           {busy ? primary.pending : primary.label}
         </button>
-        <button type="button" className={styles.secondary} disabled={busy} onClick={refresh}>
+        <button type="button" className={styles.secondary} disabled={locked} onClick={refresh}>
           Обновить состояние
         </button>
       </div>
-      {ready.error && (
-        <p role="alert" className={styles.error}>
-          {ready.error}
-        </p>
-      )}
-      {ready.notice && (
-        <p role="status" className={styles.notice}>
-          {ready.notice}
-        </p>
-      )}
+      <PublicationFeedback error={ready.error} notice={ready.notice} />
     </>
   );
 }
 
-export function SurveyPublicationSection({ surveyId, onExpired }: SurveyPublicationSectionProps) {
+export function SurveyPublicationSection(props: SurveyPublicationSectionProps) {
+  const { disabled = false, publishBlockedReason } = props;
   const headingId = useId();
-  const { current, refresh, trigger, copyLink } = usePublication(surveyId, onExpired);
+  const { current, refresh, trigger, copyLink } = usePublication(props);
 
   return (
     <section className={styles.section} aria-labelledby={headingId}>
@@ -349,7 +453,12 @@ export function SurveyPublicationSection({ surveyId, onExpired }: SurveyPublicat
             {current.message}
           </p>
           <div className={styles.actions}>
-            <button type="button" className={styles.secondary} onClick={refresh}>
+            <button
+              type="button"
+              className={styles.secondary}
+              disabled={disabled}
+              onClick={refresh}
+            >
               Повторить загрузку
             </button>
           </div>
@@ -358,6 +467,8 @@ export function SurveyPublicationSection({ surveyId, onExpired }: SurveyPublicat
       {current.status === 'ready' && (
         <PublicationControls
           ready={current}
+          disabled={disabled}
+          publishBlockedReason={publishBlockedReason}
           refresh={refresh}
           trigger={trigger}
           copyLink={copyLink}
