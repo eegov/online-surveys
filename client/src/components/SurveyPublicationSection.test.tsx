@@ -751,6 +751,7 @@ describe('стык с #24: одна проверка сессии на возв�
       </MemoryRouter>,
     );
     expect(await screen.findByText(authorA.email)).toBeVisible();
+    expect(await screen.findByText(/У вас пока нет опросов/)).toBeVisible();
     const before = meCalls();
 
     fireEvent.focus(window);

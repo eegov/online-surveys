@@ -14,13 +14,29 @@ function locked() {
   expect(screen.getByLabelText('Описание')).toHaveAttribute('readonly');
   expect(button('Сохранить изменения')).toBeDisabled();
   expect(button('Удалить опрос')).toBeDisabled();
+  expect(button('Сохранить вопросы')).toBeDisabled();
+  expect(screen.getByDisplayValue('Вопрос')).toBeDisabled();
 }
 
 afterEach(() => {
   document.cookie = 'XSRF-TOKEN=; Max-Age=0; path=/';
 });
 
-async function setup(initial = Response.json(draft)) {
+const questions = [
+  {
+    id: 10,
+    type: 'SINGLE_CHOICE',
+    text: 'Вопрос',
+    options: [
+      { id: 1, text: 'Да' },
+      { id: 2, text: 'Нет' },
+    ],
+  },
+];
+async function setup(
+  initial = Response.json(draft),
+  loaded = Promise.resolve(Response.json(questions)),
+) {
   document.cookie = 'XSRF-TOKEN=test; path=/';
   const actions = vi.fn<() => Promise<Response>>();
   const status = vi.fn<() => Promise<Response>>().mockResolvedValueOnce(initial);
@@ -29,6 +45,7 @@ async function setup(initial = Response.json(draft)) {
     if (path === '/api/auth/csrf') return new Response(null, { status: 204 });
     if (path === '/api/surveys/42')
       return Response.json({ id: 42, title: 'Тема', description: null });
+    if (path === '/api/surveys/42/questions') return loaded;
     if (path === '/api/surveys/42/publication') return status();
     return actions();
   });
@@ -108,4 +125,23 @@ it('при недоступном статусе блокирует правки
   fireEvent.click(button('Повторить загрузку'));
   await screen.findByRole('button', { name: publish });
   expect(title()).not.toHaveAttribute('readonly');
+});
+it('не публикует при загрузке, пустом списке и правке вопросов', async () => {
+  let finish!: (r: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  await setup(Response.json(draft), pending);
+  expect(button(publish)).toBeDisabled();
+  await act(async () => finish(Response.json([])));
+  expect(button(publish)).toBeDisabled();
+  fireEvent.click(button('Добавить вопрос'));
+  expect(button(publish)).toBeDisabled();
+});
+
+it('не публикует при несохранённой правке загруженного вопроса', async () => {
+  await setup();
+  expect(button(publish)).toBeEnabled();
+  fireEvent.change(screen.getByDisplayValue('Вопрос'), { target: { value: 'Изменённый' } });
+  expect(button(publish)).toBeDisabled();
 });

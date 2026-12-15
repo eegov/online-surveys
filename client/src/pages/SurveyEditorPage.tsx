@@ -1,39 +1,125 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MutableRefObject } from 'react';
 import { Link, useParams } from 'react-router';
 import { SessionExpiredError } from '../api/auth';
 import { draftMessage, loadDraft, type Draft } from '../api/drafts';
-import { DraftForm } from '../components/DraftForm';
+import type { QuestionEditorStatus } from '../api/questions';
+import { SurveyQuestionsSection } from '../components/SurveyQuestionsSection';
+import { DraftForm, type DraftFormStatus } from '../components/DraftForm';
 import {
   SurveyPublicationSection,
   type PublicationGuard,
 } from '../components/SurveyPublicationSection';
 import styles from './SurveyEditorPage.module.css';
 
-type Props = { userId: number | string; onExpired: () => void; onAccessLost: () => void };
+type Props = {
+  leaveMessageRef: MutableRefObject<string | null>;
+  userId: number | string;
+  onExpired: () => void;
+  onAccessLost: () => void;
+};
 type State =
   { kind: 'loading' } | { kind: 'ready'; draft: Draft } | { kind: 'error'; message: string };
 
-export function SurveyEditorPage({ userId, onExpired, onAccessLost }: Props) {
+const cleanQuestions: QuestionEditorStatus = { dirty: false, saving: false, hasError: false };
+const cleanDraft: DraftFormStatus = { dirty: false, busy: false };
+const leaveMessage = 'Есть несохранённые изменения. Покинуть страницу без сохранения?';
+
+function useUnsavedNavigationGuard(
+  active: boolean,
+  leaveMessageRef: MutableRefObject<string | null>,
+) {
+  useEffect(() => {
+    leaveMessageRef.current = active ? leaveMessage : null;
+    if (!active) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      leaveMessageRef.current = null;
+    };
+  }, [active, leaveMessageRef]);
+}
+
+function NewDraftSection({ userId, onExpired, leaveMessageRef }: Props) {
+  const [status, setStatus] = useState(cleanDraft);
+  useUnsavedNavigationGuard(status.dirty, leaveMessageRef);
+  return <DraftForm userId={userId} onExpired={onExpired} onStatusChange={setStatus} />;
+}
+
+function publishBlockedReason(status: DraftFormStatus, changed: boolean, ready: boolean) {
+  if (status.dirty || status.error || changed)
+    return 'Сначала сохраните изменения опроса и вопросов.';
+  if (!ready) return 'Для публикации нужен хотя бы один сохранённый вопрос.';
+}
+function ReadyDraftSections({
+  userId,
+  onExpired,
+  leaveMessageRef,
+  draft,
+  onSaved,
+  onAccessLost,
+}: Props & { draft: Draft; onSaved: (saved: Draft) => void }) {
+  const [status, setStatus] = useState<DraftFormStatus>(cleanDraft);
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [questions, setQuestions] = useState(cleanQuestions);
+  const [guard, setGuard] = useState<PublicationGuard>({ published: false, unconfirmed: true });
+  const [publishing, setPublishing] = useState(false);
+  const [ready, setReady] = useState(false);
+  const locked = publishing || guard.published || guard.unconfirmed;
+  const changed = questions.dirty || questions.hasError;
+  useUnsavedNavigationGuard(status.dirty || changed || questions.saving, leaveMessageRef);
+  return (
+    <>
+      <DraftForm
+        userId={userId}
+        draft={draft}
+        onExpired={onExpired}
+        stayOnSave={changed}
+        onBusyChange={setDraftBusy}
+        blockActions={questions.saving || locked}
+        freezeFields={locked}
+        onSaved={onSaved}
+        onStatusChange={setStatus}
+      />
+      <SurveyQuestionsSection
+        surveyId={draft.id}
+        onExpired={onExpired}
+        onStatusChange={setQuestions}
+        disabled={draftBusy || locked}
+        onReadyChange={setReady}
+      />
+      <SurveyPublicationSection
+        surveyId={draft.id}
+        onExpired={onExpired}
+        onAccessLost={onAccessLost}
+        onGuardChange={setGuard}
+        onBusyChange={setPublishing}
+        disabled={draftBusy || status.busy || questions.saving}
+        publishBlockedReason={publishBlockedReason(status, changed, ready)}
+      />
+    </>
+  );
+}
+
+export function SurveyEditorPage(props: Props) {
   const { id } = useParams();
   return (
     <section className={styles.editor}>
       <h1>{id ? 'Редактирование опроса' : 'Новый опрос'}</h1>
-      {id ? (
-        <ExistingDraft
-          userId={userId}
-          key={id}
-          id={id}
-          onAccessLost={onAccessLost}
-          onExpired={onExpired}
-        />
-      ) : (
-        <DraftForm userId={userId} onExpired={onExpired} />
-      )}
+      {id ? <ExistingDraft {...props} key={id} id={id} /> : <NewDraftSection {...props} />}
     </section>
   );
 }
 
-function ExistingDraft({ id, userId, onExpired, onAccessLost }: Props & { id: string }) {
+function ExistingDraft({
+  id,
+  userId,
+  onExpired,
+  onAccessLost,
+  leaveMessageRef,
+}: Props & { id: string }) {
   const [state, setState] = useState<State>({ kind: 'loading' });
 
   useEffect(() => {
@@ -57,12 +143,14 @@ function ExistingDraft({ id, userId, onExpired, onAccessLost }: Props & { id: st
     return (
       <ReadyDraftSections
         userId={userId}
+        leaveMessageRef={leaveMessageRef}
         draft={state.draft}
         onExpired={onExpired}
         onAccessLost={() => {
           setState({ kind: 'error', message: 'Опрос недоступен.' });
           onAccessLost();
         }}
+        onSaved={(draft) => setState({ kind: 'ready', draft })}
       />
     );
   return (
@@ -80,34 +168,6 @@ function ExistingDraft({ id, userId, onExpired, onAccessLost }: Props & { id: st
         </>
       )}
       <Link to="/surveys">К списку опросов</Link>
-    </>
-  );
-}
-function ReadyDraftSections({ draft, userId, onExpired, onAccessLost }: Props & { draft: Draft }) {
-  const [guard, setGuard] = useState<PublicationGuard>({ published: false, unconfirmed: true });
-  const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ dirty: false, busy: false, error: false });
-  const locked = busy || guard.unconfirmed || guard.published;
-  return (
-    <>
-      <DraftForm
-        draft={draft}
-        userId={userId}
-        onExpired={onExpired}
-        freezeFields={locked}
-        onStatusChange={setForm}
-      />
-      <SurveyPublicationSection
-        surveyId={draft.id}
-        onExpired={onExpired}
-        onAccessLost={onAccessLost}
-        onBusyChange={setBusy}
-        onGuardChange={setGuard}
-        disabled={form.busy}
-        publishBlockedReason={
-          form.dirty || form.error ? 'Сначала сохраните изменения опроса.' : undefined
-        }
-      />
     </>
   );
 }

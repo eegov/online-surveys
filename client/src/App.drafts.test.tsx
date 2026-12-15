@@ -1,5 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { BrowserRouter, MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
@@ -7,6 +7,7 @@ const author = { id: 8, email: 'author@example.org' };
 const draft = { id: '9223372036854775807', title: 'Отзыв', description: 'О курсе' };
 const api = '/api/surveys';
 const url = api + '/' + draft.id;
+const questionsUrl = url + '/questions';
 const edit = '/surveys/' + draft.id + '/edit';
 const create = '/surveys/new';
 const me = '/api/auth/me';
@@ -27,13 +28,17 @@ function publication() {
     '{"surveyId":9223372036854775807,"status":"DRAFT","publicId":null,"publicPath":null}',
   );
 }
-function signedIn() {
+function signedIn(sideCalls?: string[]) {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(author));
   vi.spyOn(globalThis, 'fetch').mockImplementation((path, options) => {
     // Кабинет может независимо запросить список до открытия редактора и после возврата.
     if (path === api && (options?.method ?? 'GET') === 'GET')
       return Promise.resolve(Response.json([]));
     if (path === url + '/publication') return Promise.resolve(publication());
+    if (path === questionsUrl && !options?.method) {
+      sideCalls?.push('GET ' + questionsUrl);
+      return Promise.resolve(Response.json([]));
+    }
     return request(path, options);
   });
   return request;
@@ -272,7 +277,37 @@ describe('доступ к редактору', () => {
     },
   );
 
+  it('при задержке CSRF сохраняет ввод после отмены ухода и открывает созданный черновик', async () => {
+    let finish!: (value: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const request = signedIn()
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(Response.json(author))
+      .mockResolvedValueOnce(Response.json(draft, { status: 201 }))
+      .mockResolvedValueOnce(Response.json(draft));
+    await startCreate();
+    fireEvent.click(screen.getByRole('link', { name: 'Главная' }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('несохранённые изменения'));
+    expect(screen.getByDisplayValue(draft.title)).toBeVisible();
+    expect(request.mock.calls[1][1]?.signal?.aborted).toBe(false);
+    expect(request).toHaveBeenCalledTimes(2);
+    await act(async () => finish(await token()));
+    expect(await screen.findByRole('button', { name: 'Сохранить вопросы' })).toBeVisible();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls.map(([path, init]) => [init?.method ?? 'GET', path])).toEqual([
+      ['GET', me],
+      ['GET', csrf],
+      ['GET', me],
+      ['POST', api],
+      ['GET', url],
+    ]);
+  });
+
   it('после ухода во время /csrf не отправляет POST', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     let finish!: (value: Response) => void;
     const request = signedIn().mockReturnValueOnce(
       new Promise((resolve) => {
@@ -283,6 +318,7 @@ describe('доступ к редактору', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Мои опросы' }));
     expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeVisible();
     await act(async () => finish(await token()));
+    expect(confirm).toHaveBeenCalledTimes(1);
     expect(request.mock.calls[1][1]?.signal?.aborted).toBe(true);
     expect(request).toHaveBeenCalledTimes(2);
   });
@@ -352,6 +388,7 @@ describe('аккаунт при записи', () => {
           account = other;
           return token();
         }
+        if (path === questionsUrl) return Response.json([]);
         if (path === url + '/publication') return publication();
         if (path === url && !options?.method) return Response.json(draft);
         return failure(500);
@@ -428,5 +465,378 @@ describe('проверка идентификатора', () => {
     expect(request).toHaveBeenCalledTimes(4);
     expect(screen.queryByDisplayValue(draft.title)).toBeNull();
     expect(document.body).not.toHaveTextContent('PRIVATE');
+  });
+});
+
+function fillFirstQuestion(text: string, first: string, second: string) {
+  click('Добавить вопрос');
+  change(screen.getByRole('textbox', { name: 'Текст вопроса' }), text);
+  change(screen.getByRole('textbox', { name: 'Вариант 1' }), first);
+  change(screen.getByRole('textbox', { name: 'Вариант 2' }), second);
+}
+
+describe('совместный редактор: загрузка вопросов и сохранение обеих форм', () => {
+  it('загружает вопросы после чтения черновика и не уходит при сохранении названия с несохранённым вопросом', async () => {
+    const sideCalls: string[] = [];
+    const created = {
+      id: 10,
+      type: 'SINGLE_CHOICE',
+      text: 'Вопрос опроса',
+      options: [
+        { id: 100, text: 'Да' },
+        { id: 101, text: 'Нет' },
+      ],
+    };
+    const request = signedIn(sideCalls)
+      .mockResolvedValueOnce(Response.json(draft))
+      .mockImplementationOnce(token)
+      .mockResolvedValueOnce(Response.json(author))
+      .mockResolvedValueOnce(Response.json({ ...draft, title: 'Обновлённый' }))
+      .mockImplementationOnce(token)
+      .mockResolvedValueOnce(Response.json(created, { status: 201 }));
+
+    open(edit);
+    const titleInput = await screen.findByDisplayValue(draft.title);
+    await screen.findByRole('button', { name: 'Сохранить вопросы' });
+    expect(sideCalls).toContain(`GET ${questionsUrl}`);
+
+    change(titleInput, 'Обновлённый');
+    fillFirstQuestion('Вопрос опроса', 'Да', 'Нет');
+    click('Сохранить изменения');
+
+    expect(
+      await screen.findByText('Название и описание сохранены. Сохраните вопросы перед выходом.'),
+    ).toBeVisible();
+    expect(screen.getByDisplayValue('Вопрос опроса')).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Мои опросы' })).not.toBeInTheDocument();
+
+    click('Сохранить вопросы');
+    expect(await screen.findByText('Вопросы сохранены.')).toBeVisible();
+    expect(request.mock.calls.some(([p, init]) => p === url && init?.method === 'PATCH')).toBe(
+      true,
+    );
+    expect(
+      request.mock.calls.some(([p, init]) => p === questionsUrl && init?.method === 'POST'),
+    ).toBe(true);
+  });
+
+  it('не загружает вопросы при ошибочном чтении черновика', async () => {
+    const sideCalls: string[] = [];
+    signedIn(sideCalls).mockResolvedValueOnce(Response.json({ ...draft, title: ' ' }));
+    open(edit);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить опрос');
+    expect(sideCalls).toEqual([]);
+  });
+});
+
+describe('совместный редактор: отложенный POST, частичный отказ и отмена ухода/удаления', () => {
+  it('при отложенном POST вопроса блокирует кнопки черновика и спрашивает при уходе', async () => {
+    let finishPost!: (value: Response) => void;
+    const pendingPost = new Promise<Response>((resolve) => {
+      finishPost = resolve;
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    signedIn()
+      .mockResolvedValueOnce(Response.json(draft))
+      .mockImplementationOnce(token)
+      .mockReturnValueOnce(pendingPost);
+
+    open(edit);
+    await screen.findByDisplayValue(draft.title);
+    await screen.findByRole('button', { name: 'Сохранить вопросы' });
+    fillFirstQuestion('Долгий вопрос', 'А', 'Б');
+    click('Сохранить вопросы');
+
+    await screen.findByRole('button', { name: 'Сохраняем вопросы…' });
+    expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Удалить опрос' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('link', { name: 'К списку опросов' }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('несохранённые изменения'));
+    expect(screen.getByDisplayValue('Долгий вопрос')).toBeVisible();
+
+    finishPost(
+      Response.json(
+        {
+          id: 10,
+          type: 'SINGLE_CHOICE',
+          text: 'Долгий вопрос',
+          options: [
+            { id: 100, text: 'А' },
+            { id: 101, text: 'Б' },
+          ],
+        },
+        { status: 201 },
+      ),
+    );
+    expect(await screen.findByText('Вопросы сохранены.')).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeEnabled(),
+    );
+  });
+
+  it('после отказа сохранения вопросов остаётся на странице и при отмене удаления сохраняет ввод', async () => {
+    const confirm = vi
+      .spyOn(window, 'confirm')
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(false);
+    signedIn()
+      .mockResolvedValueOnce(Response.json(draft))
+      .mockImplementationOnce(token)
+      .mockResolvedValueOnce(failure(500))
+      .mockImplementationOnce(token)
+      .mockResolvedValueOnce(Response.json(author))
+      .mockResolvedValueOnce(Response.json({ ...draft, title: 'Правленное' }));
+
+    open(edit);
+    const titleInput = await screen.findByDisplayValue(draft.title);
+    await screen.findByRole('button', { name: 'Сохранить вопросы' });
+    fillFirstQuestion('Недосохранённый вопрос', 'Да', 'Нет');
+    click('Сохранить вопросы');
+
+    expect(await screen.findByRole('alert')).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeEnabled(),
+    );
+    change(titleInput, 'Правленное');
+    click('Сохранить изменения');
+    expect(
+      await screen.findByText('Название и описание сохранены. Сохраните вопросы перед выходом.'),
+    ).toBeVisible();
+
+    click('Удалить опрос');
+    fireEvent.click(screen.getByRole('link', { name: 'К списку опросов' }));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(screen.getByDisplayValue('Недосохранённый вопрос')).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Мои опросы' })).not.toBeInTheDocument();
+  });
+});
+
+const safeDraft = { id: '42', title: 'Опрос', description: 'Описание' };
+function mockSafeEditor(overrides: {
+  questions?: () => Promise<Response>;
+  patchDraft?: () => Promise<Response>;
+  postOption?: () => Promise<Response>;
+  postQuestion?: () => Promise<Response>;
+}) {
+  const routes: Record<string, (() => Promise<Response>) | undefined> = {
+    'GET /api/surveys': async () => Response.json([]),
+    'GET /api/auth/me': async () => Response.json(author),
+    [`GET ${csrf}`]: token,
+    'GET /api/surveys/42/publication': async () =>
+      Response.json({ surveyId: 42, status: 'DRAFT', publicId: null, publicPath: null }),
+    'GET /api/surveys/42': async () => Response.json(safeDraft),
+    'PATCH /api/surveys/42': overrides.patchDraft,
+    'POST /api/surveys/42/questions/10/options': overrides.postOption,
+    'GET /api/surveys/42/questions': overrides.questions ?? (async () => Response.json([])),
+    'POST /api/surveys/42/questions': overrides.postQuestion,
+  };
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const handler = routes[`${init?.method ?? 'GET'} ${String(input)}`];
+    return handler ? handler() : new Response(null, { status: 404 });
+  });
+}
+
+describe('защита несохранённого ввода при внутренних переходах', () => {
+  it('защищает ввод на /edit для обеих ссылок на список, «Создать опрос», «Главная» и возврата назад', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    mockSafeEditor({});
+    window.history.pushState(null, '', '/surveys');
+    window.history.pushState(null, '', '/surveys/42/edit');
+    render(
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>,
+    );
+
+    const titleInput = await screen.findByDisplayValue('Опрос');
+    await screen.findByRole('button', { name: 'Добавить вопрос' });
+    change(titleInput, 'Правленный заголовок');
+    fillFirstQuestion('Несохранённый вопрос', 'Да', 'Нет');
+
+    for (const linkName of ['К списку опросов', 'Мои опросы', 'Создать опрос', 'Главная']) {
+      fireEvent.click(screen.getByRole('link', { name: linkName }));
+      expect(screen.getByDisplayValue('Правленный заголовок')).toBeVisible();
+      expect(screen.getByDisplayValue('Несохранённый вопрос')).toBeVisible();
+    }
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(confirm).toHaveBeenCalledTimes(5);
+    expect(screen.getByDisplayValue('Несохранённый вопрос')).toBeVisible();
+
+    confirm.mockReturnValueOnce(true);
+    fireEvent.click(screen.getByRole('link', { name: 'Мои опросы' }));
+    expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeVisible();
+  });
+
+  it('защищает несохранённый ввод на странице создания /surveys/new и отпускает при подтверждении', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    signedIn();
+    window.history.pushState(null, '', '/surveys');
+    window.history.pushState(null, '', '/surveys/new');
+    render(
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>,
+    );
+
+    const titleInput = await screen.findByLabelText('Название опроса');
+    change(titleInput, 'Черновик в работе');
+
+    fireEvent.click(screen.getByRole('link', { name: 'К списку опросов' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Мои опросы' }));
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(screen.getByDisplayValue('Черновик в работе')).toBeVisible();
+
+    confirm.mockReturnValueOnce(true);
+    fireEvent.click(screen.getByRole('link', { name: 'Мои опросы' }));
+    expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeVisible();
+  });
+});
+
+const first = {
+  id: 10,
+  type: 'SINGLE_CHOICE',
+  text: 'Q1',
+  options: [
+    { id: 100, text: 'А' },
+    { id: 101, text: 'Б' },
+  ],
+};
+
+async function saveTitleAndCheckConflict(local: string) {
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeEnabled(),
+  );
+  change(screen.getByDisplayValue(safeDraft.title), 'Новый заголовок');
+  click('Сохранить изменения');
+  expect(
+    await screen.findByText('Название и описание сохранены. Сохраните вопросы перед выходом.'),
+  ).toBeVisible();
+  expect(screen.getByDisplayValue(local)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+  click('Сохранить вопросы');
+  click('Загрузить с сервера');
+  const accept = await screen.findByRole('button', { name: 'Принять версию с сервера' });
+  expect(screen.getByDisplayValue(local)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+  fireEvent.click(accept);
+  expect(screen.queryByDisplayValue(local)).not.toBeInTheDocument();
+  expect(screen.getByDisplayValue('Новый заголовок')).toBeVisible();
+  expect(screen.getByDisplayValue('Q1')).toBeVisible();
+}
+
+describe('совместный редактор после HTTP 500 при создании', () => {
+  it('после POST Q2 и неизменного GET не дублирует Q2 и сохраняет Q3 до явной замены', async () => {
+    const postQuestion = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(first, { status: 201 }))
+      .mockResolvedValueOnce(failure(500));
+    const questions = vi.fn(async () =>
+      Response.json(postQuestion.mock.calls.length ? [first] : []),
+    );
+    const request = mockSafeEditor({
+      questions,
+      postQuestion,
+      patchDraft: async () => Response.json({ ...safeDraft, title: 'Новый заголовок' }),
+    });
+    open('/surveys/42/edit');
+    await screen.findByRole('button', { name: 'Сохранить вопросы' });
+    for (const text of ['Q1', 'Q2', 'Q3']) {
+      click('Добавить вопрос');
+      const group = within(screen.getByRole('group', { name: 'Вопрос ' + text.slice(1) }));
+      change(group.getByRole('textbox', { name: 'Текст вопроса' }), text);
+      change(group.getByRole('textbox', { name: 'Вариант 1' }), 'А');
+      change(group.getByRole('textbox', { name: 'Вариант 2' }), 'Б');
+    }
+    click('Сохранить вопросы');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Запись ещё может зафиксироваться');
+    expect(questions).toHaveBeenCalledTimes(3);
+    expect(screen.getByDisplayValue('Q2')).toBeVisible();
+    await saveTitleAndCheckConflict('Q3');
+    expect(screen.queryByDisplayValue('Q2')).not.toBeInTheDocument();
+    expect(
+      request.mock.calls
+        .filter(([, init]) => init?.method === 'POST')
+        .map(([, init]) => JSON.parse(String(init?.body)).text),
+    ).toEqual(['Q1', 'Q2']);
+  });
+
+  it('после POST варианта и изменения списка на сервере сохраняет локальный вариант до явной замены', async () => {
+    const changed = { ...first, options: [...first.options, { id: 102, text: 'Серверный' }] };
+    const postOption = vi.fn(async () => failure(500));
+    const questions = vi.fn(async () =>
+      Response.json([postOption.mock.calls.length ? changed : first]),
+    );
+    mockSafeEditor({
+      questions,
+      postOption,
+      patchDraft: async () => Response.json({ ...safeDraft, title: 'Новый заголовок' }),
+    });
+    open('/surveys/42/edit');
+    await screen.findByDisplayValue('Q1');
+    click('Добавить вариант');
+    change(screen.getByRole('textbox', { name: 'Вариант 3' }), 'Локальный');
+    click('Сохранить вопросы');
+    expect(await screen.findByRole('alert')).toHaveTextContent('список на сервере изменился');
+    expect(questions).toHaveBeenCalledTimes(3);
+    await saveTitleAndCheckConflict('Локальный');
+    expect(screen.getByDisplayValue('Серверный')).toBeVisible();
+    expect(postOption).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('история редактора', () => {
+  function openEditor() {
+    mockSafeEditor({});
+    window.history.replaceState({ idx: 0 }, '', '/');
+    window.history.pushState({ idx: 1 }, '', '/surveys');
+    window.history.pushState({ idx: 2 }, '', '/surveys/42/edit');
+    render(
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>,
+    );
+  }
+
+  it('при отмене go(-2) восстанавливает адрес и ввод, при согласии открывает выбранную запись', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    openEditor();
+    change(await screen.findByDisplayValue('Опрос'), 'Новый текст');
+    await screen.findByRole('button', { name: 'Добавить вопрос' });
+    fillFirstQuestion('Сохранить меня', 'Да', 'Нет');
+    act(() => window.history.go(-2));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(window.location.pathname).toBe('/surveys/42/edit'));
+    expect(window.history.state.idx).toBe(2);
+    expect(screen.getByDisplayValue('Новый текст')).toBeVisible();
+    expect(screen.getByDisplayValue('Сохранить меня')).toBeVisible();
+    confirm.mockReturnValue(true);
+    act(() => window.history.go(-2));
+    await waitFor(() => expect(window.location.pathname).toBe('/'));
+    await waitFor(() =>
+      expect(screen.queryByDisplayValue('Сохранить меня')).not.toBeInTheDocument(),
+    );
+    expect(confirm).toHaveBeenCalledTimes(2);
+    act(() => window.history.forward());
+    expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeVisible();
+    expect(window.location.pathname).toBe('/surveys');
+  });
+
+  it('после возврата исходного заголовка один шаг назад ведёт к списку, вперёд к редактору', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    openEditor();
+    const title = await screen.findByDisplayValue('Опрос');
+    change(title, 'Изменённый');
+    change(title, 'Опрос');
+    act(() => window.history.back());
+    expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeVisible();
+    act(() => window.history.forward());
+    expect(await screen.findByDisplayValue('Опрос')).toBeVisible();
+    expect(confirm).not.toHaveBeenCalled();
   });
 });

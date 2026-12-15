@@ -334,12 +334,14 @@ function mockDraftLifecycle() {
     .mockResolvedValueOnce(account())
     .mockResolvedValueOnce(numeric([survey, draft, closed]))
     .mockResolvedValueOnce(numeric({ ...draft, description: null }))
+    .mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(publication())
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(account())
     .mockResolvedValueOnce(numeric({ ...changed, description: null }))
     .mockResolvedValueOnce(numeric([survey, changed, closed]))
     .mockResolvedValueOnce(numeric({ ...changed, description: null }))
+    .mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(publication())
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(account())
@@ -395,12 +397,14 @@ it('открывает только черновик и обновляет сп�
     ['GET', me],
     ['GET', list],
     ['GET', url],
+    ['GET', url + '/questions'],
     ['GET', url + '/publication'],
     ['GET', csrf],
     ['GET', me],
     ['PATCH', url],
     ['GET', list],
     ['GET', url],
+    ['GET', url + '/questions'],
     ['GET', url + '/publication'],
     ['GET', csrf],
     ['GET', me],
