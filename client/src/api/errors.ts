@@ -1,10 +1,40 @@
-const clientErrors = new Map<number, string[]>([
-  [400, ['VALIDATION_ERROR']],
-  [401, ['UNAUTHORIZED', 'BAD_CREDENTIALS']],
-  [403, ['FORBIDDEN', 'CSRF_INVALID']],
-  [404, ['NOT_FOUND']],
-  [409, ['EMAIL_TAKEN']],
-]);
+// Разрешаем только публичные формулировки. Даже при верном коде в message могут быть детали сбоя.
+const clientErrors: Record<number, Record<string, string[]>> = {
+  400: {
+    VALIDATION_ERROR: [
+      'Проверьте введённые данные',
+      'Некорректный формат запроса',
+      'Укажите email',
+      'Некорректный email',
+      'Email должен быть не длиннее 255 символов',
+      'Укажите пароль',
+      'Пароль должен содержать от 8 до 72 символов',
+      'Пароль слишком длинный: используйте до 36 символов кириллицы или до 72 латинских',
+    ],
+  },
+  401: {
+    UNAUTHORIZED: ['Требуется вход в систему'],
+    BAD_CREDENTIALS: ['Неверный email или пароль'],
+  },
+  403: {
+    FORBIDDEN: ['Недостаточно прав для этого действия'],
+    CSRF_INVALID: [
+      'Сессия устарела. Обновите страницу и повторите действие',
+      'Сессия устарела. Обновите страницу',
+    ],
+  },
+  404: { NOT_FOUND: ['Ресурс не найден', 'Опрос не найден'] },
+  409: { EMAIL_TAKEN: ['Пользователь с таким email уже зарегистрирован', 'Почта уже занята'] },
+};
+
+function isPublicMessage(allowed: Record<string, string[]>, code: unknown, message: unknown) {
+  if (typeof code !== 'string' || typeof message !== 'string' || !Object.hasOwn(allowed, code)) {
+    return false;
+  }
+  const text = message.trim().replace(/\.$/, '');
+  const parts = code === 'VALIDATION_ERROR' ? text.split('; ') : [text];
+  return parts.every((part) => allowed[code].includes(part));
+}
 
 class ApiError extends Error {
   readonly status: number;
@@ -35,7 +65,7 @@ export async function readJson(response: Response) {
   }
 }
 
-/** Доверяем сообщению только для согласованной пары HTTP-статуса и кода ошибки. */
+/** Проверяем статус, код и каждую часть составного сообщения валидации. */
 export async function responseError(response: Response): Promise<ApiError> {
   const { status } = response;
   if (status >= 500) {
@@ -46,18 +76,11 @@ export async function responseError(response: Response): Promise<ApiError> {
     );
   }
 
-  const allowed = clientErrors.get(status);
+  const allowed = clientErrors[status];
   if (!allowed) return unexpectedResponse(status);
 
   const body = await readJson(response);
-  if (
-    !allowed.includes(body?.code) ||
-    typeof body.message !== 'string' ||
-    !/[а-яё]/i.test(body.message) ||
-    /[<>\r\n]/.test(body.message)
-  ) {
-    return unexpectedResponse(status);
-  }
+  if (!isPublicMessage(allowed, body?.code, body?.message)) return unexpectedResponse(status);
   return new ApiError(status, body.code, body.message.trim());
 }
 

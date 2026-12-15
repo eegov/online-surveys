@@ -24,6 +24,8 @@ describe('ответы API об ошибках', () => {
     [400, { code: 'VALIDATION_ERROR', message: 'NullPointerException' }],
     [403, { code: 'FORBIDDEN', message: '<html>Ошибка</html>' }],
     [403, { code: 'CSRF_INVALID', message: 'Ошибка\n at org.example.Service' }],
+    [403, { code: 'FORBIDDEN', message: 'Ошибка БД на internal-host' }],
+    [400, { code: 'VALIDATION_ERROR', message: 'Укажите email; Ошибка БД на internal-host' }],
     [403, { code: 'OTHER', message: 'Ошибка базы данных' }],
     [404, { code: 'FORBIDDEN', message: 'Код не соответствует статусу' }],
     [418, { message: 'Внутренние детали' }],
