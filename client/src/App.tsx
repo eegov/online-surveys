@@ -13,10 +13,12 @@ import {
   Route,
   Routes,
   useLocation,
+  useMatch,
   UNSAFE_NavigationContext,
 } from 'react-router';
 import { SurveyEditorPage } from './pages/SurveyEditorPage';
 import { Layout } from './components/Layout';
+import { ResponsePage } from './pages/ResponsePage';
 import { ResultsPage } from './pages/ResultsPage';
 import { AuthPage } from './pages/AuthPage';
 import { HomePage, NotFoundPage } from './pages/pages';
@@ -119,10 +121,13 @@ function LoginRoute({ session, checkSession }: { session: Session; checkSession:
 }
 
 export default function App() {
-  const { session, checkSession, onLogout, onUnauthorized } = useSession();
+  const { session, checkSession, onLogout, onUnauthorized, recheckSession } = useSession(
+    !!useMatch('/s/:publicId'),
+  );
   const leaveMessageRef = useRef<string | null>(null);
   const signedIn = session.kind === 'authenticated';
   const ready = signedIn || session.kind === 'guest';
+  const response = <ResponsePage sessionId={signedIn ? session.user.id : undefined} />;
   const editor = signedIn ? (
     <SurveyEditorPage
       leaveMessageRef={leaveMessageRef}
@@ -137,13 +142,23 @@ export default function App() {
   return (
     <GuardedNavigation leaveMessageRef={leaveMessageRef}>
       <Routes>
-        <Route element={<Layout session={session} retry={checkSession} onLogout={onLogout} />}>
+        <Route
+          element={
+            <Layout
+              session={session}
+              retry={checkSession}
+              recheck={recheckSession}
+              onLogout={onLogout}
+            />
+          }
+        >
           <Route index element={<HomePage />} />
           <Route
             path="login"
             element={<LoginRoute session={session} checkSession={checkSession} />}
           />
           <Route element={ready ? <Outlet /> : <></>}>
+            <Route path="s/:publicId" element={response} />
             <Route
               path="surveys"
               element={
