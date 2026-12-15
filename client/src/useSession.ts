@@ -82,9 +82,16 @@ export function useSession() {
   useEffect(() => {
     if (!authenticated) return;
     const onReturn = () => {
+      if (document.visibilityState !== 'hidden') {
+        recheckSession();
+        return;
+      }
       // Скрываем заранее, чтобы при возврате на вкладку не мелькнул кадр прежней сессии.
-      if (document.visibilityState === 'hidden') markAccount('pending');
-      else recheckSession();
+      // Незавершённую проверку отменяем: в фоне может войти другой пользователь, и поздний
+      // ответ прежнего /me не должен подтвердить аккаунт до нового возврата на вкладку.
+      recheckRef.current?.abort();
+      recheckRef.current = null;
+      markAccount('pending');
     };
     window.addEventListener('focus', onReturn);
     document.addEventListener('visibilitychange', onReturn);

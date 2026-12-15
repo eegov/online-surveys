@@ -668,6 +668,38 @@ describe('регрессии astra-d15-016: скрытие до ответа /me
     fireEvent(document, new Event('visibilitychange'));
     await waitFor(() => expect(screen.getByDisplayValue(link)).toBeVisible());
   });
+});
+
+describe('регрессии samir-d15-011: повторный уход со вкладки при медленном /me', () => {
+  it('отбрасывает поздний 200 прежнего /me до возврата на вкладку', async () => {
+    let me: () => Response | Promise<Response> = () => jsonResponse(authorA);
+    routeFetch({
+      'GET /api/auth/me': () => me(),
+      [`GET ${baseUrl}/publication`]: () => jsonResponse(published),
+    });
+    renderApp();
+    expect(await screen.findByDisplayValue(link)).toBeVisible();
+
+    let lateAnswer!: (value: Response) => void;
+    me = () =>
+      new Promise<Response>((resolve) => {
+        lateAnswer = resolve;
+      });
+    fireEvent.focus(window);
+    await waitFor(() => expect(lateAnswer).toBeDefined());
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange'));
+    lateAnswer(jsonResponse(authorA));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expectPreviousSessionHidden();
+
+    me = () => jsonResponse(authorA);
+    visibility.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(screen.getByDisplayValue(link)).toBeVisible());
+    expect(screen.getByText(authorA.email)).toBeVisible();
+  });
 
   it('поздний 200 прежнего пользователя при сбое /me не показывает ссылку и действия', async () => {
     let currentUser = authorA;
