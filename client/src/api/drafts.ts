@@ -1,19 +1,11 @@
 import { csrfToken, currentUser, SessionExpiredError } from './auth';
+import { exactId, isLongId } from './longId';
 
 export type DraftFields = { title: string; description: string | null };
 export type Draft = DraftFields & { id: string };
 
 const base = '/api/surveys';
 export const titleLimit = 200;
-
-function toLongId(value: unknown) {
-  const id = Number.isSafeInteger(value) ? String(value) : value;
-  return typeof id === 'string' && validLongId(id) ? id : null;
-}
-
-function validLongId(id: string) {
-  return /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n;
-}
 
 class DraftError extends Error {}
 
@@ -35,31 +27,30 @@ function checkStatus(response: Response, expected: number) {
 }
 
 async function readDraft(response: Response, expectedId?: string): Promise<Draft> {
-  const data = await response.json();
-  const id = toLongId(data?.id);
+  const data = JSON.parse(await response.text(), exactId);
+  const id = data?.id;
   if (
-    !id ||
-    (expectedId && expectedId !== id) ||
+    !isLongId(id) ||
+    (expectedId && expectedId !== String(id)) ||
     typeof data.title !== 'string' ||
     !data.title.trim() ||
     (data.description !== null && typeof data.description !== 'string')
   ) {
     throw new Error('Некорректный черновик');
   }
-  return { id, title: data.title, description: data.description };
+  return { id: String(id), title: data.title, description: data.description };
 }
 
 export async function loadDraft(id: string, signal: AbortSignal) {
-  if (!validLongId(id)) throw new DraftError('Опрос не найден.');
+  if (!isLongId(id)) throw new DraftError('Опрос не найден.');
   const response = await fetch(base + '/' + id, { signal, cache: 'no-store' });
   checkStatus(response, 200);
   return readDraft(response, id);
 }
 
 function accountId(value: number | string) {
-  const id = toLongId(value);
-  if (!id) throw new DraftError('Не удалось проверить аккаунт. Обновите страницу.');
-  return id;
+  if (!isLongId(value)) throw new DraftError('Не удалось проверить аккаунт. Обновите страницу.');
+  return String(value);
 }
 
 async function verifyAccount(expected: string, signal: AbortSignal) {
