@@ -1,4 +1,5 @@
 import { apiErrorMessage, readJson, responseError } from './errors';
+import { exactId, isLongId } from './longId';
 
 export interface User {
   id: number | string;
@@ -19,7 +20,11 @@ export function authMessage(error: unknown) {
 }
 
 async function readUser(response: Response): Promise<User> {
-  const user = await readJson(response);
+  // Новая версия /me подтверждает числовой id точной десятичной записью.
+  // В ответах без заголовка оставляем прежний тип, включая проверку Number перед запросом.
+  const exact = response.headers.get('X-User-Id');
+  const user =
+    exact === null ? await readJson(response) : JSON.parse(await response.text(), exactId);
   if (
     (typeof user?.id !== 'number' && typeof user?.id !== 'string') ||
     typeof user.email !== 'string' ||
@@ -27,7 +32,14 @@ async function readUser(response: Response): Promise<User> {
   ) {
     throw new AuthError('Не удалось проверить данные пользователя.');
   }
-  return { id: user.id, email: user.email };
+  return { id: checkedUserId(user.id, exact), email: user.email };
+}
+
+function checkedUserId(id: string | number, exact: string | null) {
+  if (exact !== null && (!isLongId(id) || String(id) !== exact)) {
+    throw new AuthError('Не удалось проверить данные пользователя.');
+  }
+  return id;
 }
 
 export async function currentUser(signal: AbortSignal): Promise<User | null> {
