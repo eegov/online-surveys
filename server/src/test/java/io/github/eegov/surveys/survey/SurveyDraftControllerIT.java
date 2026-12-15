@@ -261,6 +261,31 @@ class SurveyDraftControllerIT {
     }
 
     @Test
+    void limitCanBeSetPreservedAndExplicitlyCleared() throws Exception {
+        Browser alice = registeredAndLoggedIn(ALICE);
+        String body = """
+                {"title":"Опрос","accessMode":"AUTHENTICATED","attemptLimit":2}
+                """;
+        SurveyDraft draft = read(alice.post("/api/surveys", body), SurveyDraft.class);
+        assertThat(draft.attemptLimit()).isEqualTo(2);
+        String url = "/api/surveys/" + draft.id();
+        assertThat(read(alice.patch(url, draftBody("Новое", null)), SurveyDraft.class).attemptLimit()).isEqualTo(2);
+        for (String invalid : List.of("0", "-1", "1.5", "2147483648", "\"2\"", "false")) {
+            assertThat(alice.patch(url, body.replace(":2", ":" + invalid)).statusCode()).isEqualTo(HTTP_BAD_REQUEST);
+        }
+        assertThat(read(alice.get(url), SurveyDraft.class).attemptLimit()).isEqualTo(2);
+        for (int limit : List.of(1, Integer.MAX_VALUE)) {
+            String patch = "{\"title\":\"Лимит\",\"attemptLimit\":" + limit + "}";
+            assertThat(read(alice.patch(url, patch), SurveyDraft.class).attemptLimit()).isEqualTo(limit);
+            assertThat(surveys.findById(draft.id()).orElseThrow().getAttemptLimit()).isEqualTo(limit);
+        }
+        assertThat(alice.patch(url, "{\"title\":\"Снято\",\"attemptLimit\":null}").statusCode()).isEqualTo(HTTP_OK);
+        SurveyDraft saved = read(alice.get(url), SurveyDraft.class);
+        assertThat(saved.attemptLimit()).isNull();
+        assertThat(saved.accessMode()).isEqualTo(AccessMode.AUTHENTICATED);
+    }
+
+    @Test
     void accessModeSurvivesLegacyPatchAndRejectsUnknownValues() throws Exception {
         Browser alice = registeredAndLoggedIn(ALICE);
         String restricted = """
@@ -296,9 +321,10 @@ class SurveyDraftControllerIT {
             assertThat(persisted.getTitle()).isEqualTo("Не черновик " + status);
             assertThat(persisted.getStatus()).isEqualTo(status);
             assertThat(alice.patch("/api/surveys/" + id, """
-                    {"title":"Новое","accessMode":"AUTHENTICATED"}
+                    {"title":"Новое","accessMode":"AUTHENTICATED","attemptLimit":3}
                     """).statusCode()).isEqualTo(HTTP_CONFLICT);
             assertThat(surveys.findById(id).orElseThrow().getAccessMode()).isEqualTo(AccessMode.OPEN);
+            assertThat(surveys.findById(id).orElseThrow().getAttemptLimit()).isNull();
         }
     }
 

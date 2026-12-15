@@ -33,18 +33,26 @@ public class SurveyDraftService {
         this.entityManager = entityManager;
     }
 
-    public SurveyDraft create(Long authorId, String title, String description) {
-        return create(authorId, title, description, null);
+    /** Явное изменение лимита. Пустое значение означает отсутствие ограничения. */
+    public record LimitChange(Integer value) {
+        public LimitChange {
+            if (value != null && value < 1) {
+                throw new InvalidSurveyException("Лимит должен быть положительным");
+            }
+        }
     }
 
-    public SurveyDraft create(Long authorId, String title, String description, AccessMode accessMode) {
+    public SurveyDraft create(Long authorId, String title, String description) {
+        return create(authorId, title, description, null, null);
+    }
+
+    public SurveyDraft create(Long authorId, String title, String description, AccessMode accessMode,
+            LimitChange limitChange) {
         User author = users.findById(authorId)
                 .orElseThrow(() -> new IllegalArgumentException("Автор не найден: " + authorId));
         Survey survey = new Survey(author, validTitle(title));
         survey.setDescription(normalizedDescription(description));
-        if (accessMode != null) {
-            survey.setAccessMode(accessMode);
-        }
+        applySettings(survey, accessMode, limitChange);
         Survey saved = surveys.saveAndFlush(survey);
         // Время создания перечитывается из базы: PostgreSQL хранит его с точностью до микросекунд.
         entityManager.refresh(saved);
@@ -57,17 +65,25 @@ public class SurveyDraftService {
     }
 
     public SurveyDraft update(Long authorId, Long surveyId, String title, String description) {
-        return update(authorId, surveyId, title, description, null);
+        return update(authorId, surveyId, title, description, null, null);
     }
 
-    public SurveyDraft update(Long authorId, Long surveyId, String title, String description, AccessMode accessMode) {
+    public SurveyDraft update(Long authorId, Long surveyId, String title, String description, AccessMode accessMode,
+            LimitChange limitChange) {
         Survey survey = ownDraft(authorId, surveyId, LockModeType.PESSIMISTIC_WRITE);
         survey.setTitle(validTitle(title));
         survey.setDescription(normalizedDescription(description));
+        applySettings(survey, accessMode, limitChange);
+        return SurveyDraft.of(surveys.saveAndFlush(survey));
+    }
+
+    private static void applySettings(Survey survey, AccessMode accessMode, LimitChange limitChange) {
         if (accessMode != null) {
             survey.setAccessMode(accessMode);
         }
-        return SurveyDraft.of(surveys.saveAndFlush(survey));
+        if (limitChange != null) {
+            survey.setAttemptLimit(limitChange.value());
+        }
     }
 
     /** Удаляет черновик; его вопросы и варианты ответов удаляет каскад базы данных. */

@@ -9,6 +9,8 @@ import {
   type Draft,
   type DraftFields,
 } from '../api/drafts';
+import { AttemptLimitField } from './AttemptLimitField';
+import { attemptLimitChoice, readAttemptLimit } from './attemptLimit';
 import { AccessModeField, type AccessMode } from './AccessModeField';
 import styles from './DraftForm.module.css';
 
@@ -217,37 +219,62 @@ function useDraftStatusReporter(
   draft: Draft | undefined,
   titleValue: string,
   descriptionValue: string,
-  accessMode: AccessMode,
+  settingsChanged: boolean,
   busy: boolean,
   onStatusChange?: (status: DraftFormStatus) => void,
 ) {
-  const dirty =
-    isDraftDirty(draft, titleValue, descriptionValue) ||
-    accessMode !== (draft?.accessMode ?? 'OPEN');
+  const dirty = isDraftDirty(draft, titleValue, descriptionValue) || settingsChanged;
   useEffect(() => {
     onStatusChange?.({ dirty, busy });
   }, [dirty, busy, onStatusChange]);
   useEffect(() => () => onStatusChange?.({ dirty: false, busy: false }), [onStatusChange]);
 }
 
-export function DraftForm(props: Props) {
-  const { draft, onStatusChange } = props;
-  const blockActions = Boolean(props.blockActions);
-  const [accessMode, setAccessMode] = useState<AccessMode>(draft?.accessMode ?? 'OPEN');
-  const { save, remove, pending, error, notice, clearNotice } = useDraftAction({
+function useDraftSettings(props: Props) {
+  const { draft } = props;
+  const initialLimit = draft?.attemptLimit ?? null;
+  const [choice, setChoice] = useState(() => attemptLimitChoice(initialLimit));
+  const attemptLimit = readAttemptLimit(choice);
+  const initialMode = draft?.accessMode ?? 'OPEN';
+  const [accessMode, setAccessMode] = useState<AccessMode>(initialMode);
+  const actions = useDraftAction({
     ...props,
     onSaved(saved) {
       setAccessMode(saved.accessMode ?? 'OPEN');
+      setChoice(attemptLimitChoice(saved.attemptLimit ?? null));
       props.onSaved?.(saved);
     },
   });
+  const modeChanged = accessMode !== initialMode;
+  const limitChanged = attemptLimit !== initialLimit;
+  const fields = {
+    accessMode: !draft || modeChanged ? accessMode : undefined,
+    attemptLimit: limitChanged ? attemptLimit : undefined,
+  };
+  return {
+    ...actions,
+    fields,
+    accessMode,
+    setAccessMode,
+    choice,
+    setChoice,
+    invalid: attemptLimit === undefined,
+    dirty: modeChanged || limitChanged,
+  };
+}
+
+export function DraftForm(props: Props) {
+  const { draft, onStatusChange } = props;
+  const blockActions = Boolean(props.blockActions);
+  const settings = useDraftSettings(props);
+  const { save, remove, pending, error, notice, clearNotice } = settings;
   const titleInput = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState('');
   const [titleValue, setTitleValue] = useState(draft?.title ?? '');
   const [descriptionValue, setDescriptionValue] = useState(draft?.description ?? '');
 
   const busy = pending !== null;
-  useDraftStatusReporter(draft, titleValue, descriptionValue, accessMode, busy, onStatusChange);
+  useDraftStatusReporter(draft, titleValue, descriptionValue, settings.dirty, busy, onStatusChange);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -262,11 +289,11 @@ export function DraftForm(props: Props) {
     }
     setValidation('');
     const description = String(data.get('description'));
-    save({
-      title,
-      description: description || null,
-      accessMode: draft && accessMode === (draft.accessMode ?? 'OPEN') ? undefined : accessMode,
-    });
+    if (settings.invalid) {
+      event.currentTarget.reportValidity();
+      return;
+    }
+    save({ title, description: description || null, ...settings.fields });
   }
 
   return (
@@ -287,10 +314,18 @@ export function DraftForm(props: Props) {
         }}
       />
       <AccessModeField
-        value={accessMode}
+        value={settings.accessMode}
         disabled={busy || blockActions}
         onChange={(value) => {
-          setAccessMode(value);
+          settings.setAccessMode(value);
+          clearNotice();
+        }}
+      />
+      <AttemptLimitField
+        value={settings.choice}
+        disabled={busy || blockActions}
+        onChange={(value) => {
+          settings.setChoice(value);
           clearNotice();
         }}
       />

@@ -1,15 +1,43 @@
 package io.github.eegov.surveys.survey;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSetter;
+
 /**
  * Данные черновика опроса при создании и сохранении через HTTP.
  * Валидацию названия (длина в символах Unicode и неразрывные пробелы) и нормализацию описания
  * выполняет {@link SurveyDraftService}.
- *
- * @param title       название опроса
- * @param description описание опроса (может быть {@code null} или пустым)
- * @param accessMode режим доступа, при отсутствии остаётся прежним
  */
-public record SurveyDraftRequest(String title, String description, String accessMode) {
+public class SurveyDraftRequest {
+
+    @JsonProperty
+    private String title;
+    @JsonProperty
+    private String description;
+    @JsonProperty
+    private String accessMode;
+    private SurveyDraftService.LimitChange limitChange;
+
+    String title() {
+        return title;
+    }
+
+    String description() {
+        return description;
+    }
+
+    // При отсутствии поля Jackson не вызывает setter. Явный null снимает ограничение.
+    @JsonSetter("attemptLimit")
+    void setAttemptLimit(Object value) {
+        if (value != null && !(value instanceof Integer)) {
+            throw new InvalidSurveyException("Лимит должен быть целым числом от 1 до 2147483647");
+        }
+        limitChange = new SurveyDraftService.LimitChange((Integer) value);
+    }
+
+    SurveyDraftService.LimitChange limitChange() {
+        return limitChange;
+    }
 
     AccessMode requestedMode() {
         if (accessMode == null) {
