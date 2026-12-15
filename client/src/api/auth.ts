@@ -51,8 +51,15 @@ export async function currentUser(signal: AbortSignal): Promise<User | null> {
   return readUser(response);
 }
 
-async function csrfToken() {
-  const response = await fetch(`${base}/csrf`, { cache: 'no-store' });
+export class SessionExpiredError extends AuthError {
+  constructor() {
+    super('Сессия истекла. Войдите снова.');
+  }
+}
+
+export async function csrfToken(signal?: AbortSignal) {
+  const response = await fetch(`${base}/csrf`, { cache: 'no-store', ...(signal && { signal }) });
+  if (response.status === 401) throw new SessionExpiredError();
   if (response.status !== 204) throw await responseError(response);
 
   const prefix = 'XSRF-TOKEN=';

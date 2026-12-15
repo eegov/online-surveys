@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Navigate, Outlet, Route, Routes } from 'react-router';
+import { SurveyEditorPage } from './pages/SurveyEditorPage';
 import { Layout } from './components/Layout';
 import { AuthPage } from './pages/AuthPage';
 import { HomePage, NotFoundPage, SurveysPage } from './pages/pages';
@@ -22,6 +23,11 @@ export default function App() {
   const { session, checkSession, onLogout } = useSession();
   const signedIn = session.kind === 'authenticated';
   const ready = signedIn || session.kind === 'guest';
+  const editor = signedIn ? (
+    <SurveyEditorPage key={session.user.id} onExpired={onLogout} />
+  ) : (
+    <Navigate to="/login" replace />
+  );
 
   return (
     <Routes>
@@ -40,6 +46,8 @@ export default function App() {
             path="register"
             element={signedIn ? <Navigate to="/surveys" replace /> : <AuthPage mode="register" />}
           />
+          <Route path="surveys/new" element={editor} />
+          <Route path="surveys/:id/edit" element={editor} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />
       </Route>
