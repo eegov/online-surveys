@@ -94,7 +94,7 @@ describe('SurveyQuestionsSection: загрузка и CRUD', () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(jsonResponse([crudSequence.createdQ12, crudSequence.orderedOpt]));
 
-    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    const editor = render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
     expect(await screen.findByDisplayValue('Первый вопрос')).toBeVisible();
 
     fireEvent.change(questionGroup(1).getByRole('textbox', { name: 'Текст вопроса' }), {
@@ -139,6 +139,28 @@ describe('SurveyQuestionsSection: загрузка и CRUD', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
     expect(await screen.findByText('Изменений нет.')).toBeVisible();
     expect(fetchMock).toHaveBeenCalledTimes(11);
+    expect(fetchMock.mock.calls[7][1]?.body).toBe(JSON.stringify({ ids: [103, 100] }));
+    expect(fetchMock.mock.calls[10][1]?.body).toBe(JSON.stringify({ ids: [12, 10] }));
+
+    editor.unmount();
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse([crudSequence.createdQ12, crudSequence.orderedOpt]),
+    );
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByDisplayValue('Новый вопрос');
+    expect(questionGroup(1).getByRole('textbox', { name: 'Текст вопроса' })).toHaveValue(
+      'Новый вопрос',
+    );
+    expect(questionGroup(2).getByRole('textbox', { name: 'Текст вопроса' })).toHaveValue(
+      'Изменённый вопрос',
+    );
+    expect(questionGroup(2).getByRole('textbox', { name: 'Вариант 1' })).toHaveValue('Иногда');
+    expect(questionGroup(2).getByRole('textbox', { name: 'Вариант 2' })).toHaveValue('Точно да');
+    expect(fetchMock).toHaveBeenCalledTimes(12);
+    expect(fetchMock).toHaveBeenLastCalledWith(surveyUrl, {
+      signal: expect.any(AbortSignal),
+      cache: 'no-store',
+    });
   });
 });
 
