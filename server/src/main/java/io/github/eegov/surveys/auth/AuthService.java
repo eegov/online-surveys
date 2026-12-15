@@ -29,6 +29,7 @@ public class AuthService {
      * Создаёт пользователя.
      *
      * @throws EmailTakenException если email уже занят, в том числе в другом регистре
+     * @throws DataIntegrityViolationException если при записи нарушено ограничение, но адрес не занят
      */
     public void register(RegisterRequest request) {
         String email = normalizeEmail(request.email());
@@ -38,8 +39,12 @@ public class AuthService {
         try {
             users.saveAndFlush(new User(email, passwordEncoder.encode(request.password())));
         } catch (DataIntegrityViolationException e) {
-            // Параллельная регистрация того же адреса: сработал уникальный индекс по lower(email).
-            throw new EmailTakenException();
+            // Параллельная регистрация того же адреса срабатывает на уникальном индексе по lower(email).
+            // Если адрес и после ошибки свободен, нарушено другое ограничение: это сбой, а не дубль.
+            if (users.findByEmailIgnoreCase(email).isPresent()) {
+                throw new EmailTakenException();
+            }
+            throw e;
         }
     }
 
