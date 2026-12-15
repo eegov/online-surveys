@@ -6,9 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings 0",
     "preview": "vite preview",
-    "lint:report": "eslint . -f json -o reports/eslint.json",
+    "lint:report": "eslint . --max-warnings 0 -f json -o reports/eslint.json",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run --coverage"
