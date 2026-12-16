@@ -34,7 +34,7 @@
 .question {
   margin-top: 24px;
   padding-top: 24px;
-  border-top: 1px solid #d0d7de;
+  border-top: 1px solid var(--border);
 }
 
 .reach p {
@@ -47,7 +47,7 @@
 
 .basis {
   font-size: 0.9375rem;
-  color: #4b5560;
+  color: var(--muted);
 }
 
 .chart {
@@ -73,7 +73,7 @@
 }
 
 .values span {
-  color: #4b5560;
+  color: var(--muted);
 }
 
 .values strong {
@@ -83,7 +83,7 @@
 
 .track {
   grid-column: 1 / -1;
-  background: #eaeef2;
+  background: var(--chart-track);
   height: 10px;
   border-radius: 2px;
   overflow: hidden;
@@ -91,7 +91,7 @@
 
 .track > div {
   height: 100%;
-  background: #0969da;
+  background: var(--primary);
 }
 
 .answers {
@@ -113,13 +113,13 @@
 .preview {
   display: block;
   line-height: 1.5;
-  color: #24292f;
+  color: var(--text);
 }
 
 .answers summary {
   display: block;
   cursor: pointer;
-  color: #0969da;
+  color: var(--primary);
   min-height: 44px;
   line-height: 44px;
 }
@@ -130,17 +130,17 @@
   border: none;
   border-radius: 6px;
   font: inherit;
-  color: white;
-  background: #0969da;
+  color: var(--on-primary);
+  background: var(--primary);
   cursor: pointer;
 }
 
 .results button:hover {
-  background: #0550ae;
+  background: var(--primary-hover);
 }
 
 .results button:focus-visible {
-  outline: 2px solid #0969da;
+  outline: 2px solid var(--primary);
   outline-offset: 3px;
 }
 

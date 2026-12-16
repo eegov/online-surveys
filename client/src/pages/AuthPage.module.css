@@ -3,16 +3,10 @@
 }
 
 .form input[aria-invalid='true'] {
-  border-color: #cf222e;
+  border-color: var(--error);
 }
 
 .feedback {
-  min-height: 3em;
+  min-height: 1lh;
   font-size: 0.9375rem;
-}
-
-@media (width <= 28rem) {
-  .feedback {
-    min-height: 4.5em;
-  }
 }
