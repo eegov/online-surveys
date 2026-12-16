@@ -11,6 +11,7 @@ Web-приложение для создания и проведения онл�
 | `client/` | клиент: React, TypeScript, Vite, React Router |
 | `scripts/` | запуск проекта, проверки, сбор метрик качества и работа с YouGile |
 | `.github/workflows/` | пайплайны CI, проверки PR, релиз |
+| `infra/prod/` | production-запуск в Docker Compose за Caddy, см. [docs/deployment.md](docs/deployment.md) |
 | `compose.yaml` | PostgreSQL для локальной разработки |
 
 ## Запуск для разработки
@@ -59,6 +60,7 @@ java -jar target/survey-server.jar --spring.profiles.active=prod
 `client/Dockerfile` собирает клиент и раздаёт его через Caddy (`client/Caddyfile`): адрес без файла
 отдаёт `index.html`, запросы `/api/*` уходят на сервер по адресу из `API_UPSTREAM` (по умолчанию `server:8080`).
 Внутренний Caddy слушает только HTTP на порту 80; HTTPS и домен остаются за внешним прокси.
+Запуск всей системы за Caddy с постоянной базой и его локальная проверка описаны в [docs/deployment.md](docs/deployment.md).
 
 Проверка образов в отдельной сети, со своей базой и без занятых портов разработки. Блок выполняется
 в Bash из корня репозитория в подоболочке: при первой ошибке он останавливается, ожидание ограничено
