@@ -6,12 +6,12 @@
   box-sizing: border-box;
   min-height: 44px;
   min-width: 0;
-  border: 1px solid #818b98;
+  border: 1px solid var(--control-border);
   border-radius: 6px;
   padding: 8px 12px;
   font: inherit;
   color: inherit;
-  background: white;
+  background: var(--surface);
 }
 
 .editor :is(input, textarea, select) {
@@ -25,32 +25,21 @@
 .editor button {
   min-width: 44px;
   cursor: pointer;
-  border-color: #d0d7de;
-}
-
-@media (forced-colors: none) {
-  .editor select {
-    appearance: none;
-    padding-right: 2.5rem;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23242d39' stroke-width='1.8'/%3E%3C/svg%3E");
-    background-position: right 0.75rem center;
-    background-repeat: no-repeat;
-    background-size: 1rem;
-  }
+  border-color: var(--border);
 }
 
 .editor button:is(:disabled, [aria-disabled='true']) {
-  color: #818b98;
+  color: var(--muted);
   cursor: default;
 }
 
 .editor button:enabled:not([aria-disabled='true']):hover {
-  border-color: #0969da;
+  border-color: var(--primary);
   box-shadow: inset 0 0 0 1px currentColor;
 }
 
 .editor :focus-visible {
-  outline: 2px solid #0969da;
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 
@@ -64,7 +53,7 @@
 
 .questions > div {
   padding: 20px 0;
-  border-top: 1px solid #d0d7de;
+  border-top: 1px solid var(--border);
 }
 
 .questions > div > :not(span, .actions) {
@@ -90,11 +79,11 @@
   width: 10px;
   height: 18px;
   margin-right: 8px;
-  background: radial-gradient(circle, #59636e 1.5px, transparent 1.6px) 0 0 / 5px 6px;
+  border-inline: 3px dotted var(--muted);
 }
 
 .editor [data-over='true'] {
-  outline: 2px dashed #0969da;
+  outline: 2px dashed var(--primary);
   outline-offset: 3px;
 }
 
@@ -131,7 +120,7 @@
 .error {
   display: block;
   margin-top: 6px;
-  color: #b51a28;
+  color: var(--error);
 }
 
 .textField {
@@ -161,7 +150,7 @@
 }
 
 .actions button:last-child:enabled {
-  color: #b51a28;
+  color: var(--error);
 }
 
 .actions button[aria-disabled] {
@@ -202,6 +191,6 @@
 
   .options > div {
     padding-top: 8px;
-    border-top: 1px solid #d0d7de;
+    border-top: 1px solid var(--border);
   }
 }

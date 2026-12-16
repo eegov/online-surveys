@@ -3,7 +3,7 @@
 }
 
 .form input[aria-invalid='true'] {
-  border-color: #cf222e;
+  border-color: var(--error);
 }
 
 .feedback {

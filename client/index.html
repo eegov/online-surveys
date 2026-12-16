@@ -2,6 +2,20 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Применяем тему до первой отрисовки и загрузки React.
+      const root = document.documentElement;
+      try {
+        const theme = localStorage.getItem('theme');
+        if (theme === 'light' || theme === 'dark') root.style.colorScheme = theme;
+      } catch {
+        // При запрете хранилища остаётся системная схема.
+      }
+      root.dataset.theme =
+        root.style.colorScheme ||
+        (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    </script>
     <link rel="icon" type="image/png" sizes="512x512" href="/egov-512.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/egov-32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/egov-16.png" />

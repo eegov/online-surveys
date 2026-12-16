@@ -172,7 +172,9 @@ describe('регистрация и вход', () => {
       if (path === '/register')
         expect(screen.getByLabelText('Логин')).toHaveAccessibleErrorMessage(message);
       else expect(screen.getByLabelText('Пароль')).toHaveAccessibleDescription(message);
-      expect(screen.getByRole('button')).toBeEnabled();
+      expect(
+        screen.getByRole('button', { name: path === '/login' ? 'Войти' : 'Зарегистрироваться' }),
+      ).toBeEnabled();
       expect(request).toHaveBeenCalledTimes(3);
       expectPrivatePageHidden();
     },
@@ -462,7 +464,7 @@ it('привязывает каждую ошибку к своему полю и
   expect(await screen.findByText('Укажите логин')).toHaveAttribute('role', 'alert');
   expect(screen.getByText('Укажите пароль')).toHaveAttribute('role', 'alert');
   expect(screen.getByLabelText('Пароль')).toHaveAccessibleErrorMessage('Укажите пароль');
-  expect(screen.getByRole('button')).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Зарегистрироваться' })).toBeEnabled();
   fireEvent.change(screen.getByLabelText('Логин'), { target: { value: 'Анна' } });
   expect(screen.queryByText('Укажите логин')).not.toBeInTheDocument();
   expect(screen.getByLabelText('Пароль')).toHaveAccessibleErrorMessage('Укажите пароль');
