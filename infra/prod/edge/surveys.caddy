@@ -1,0 +1,18 @@
+# Сайт опросов для общего Caddy: скопировать в /opt/edge/conf/sites/surveys.caddy,
+# домен задать в /opt/edge/.env как SURVEYS_DOMAIN. Локально этот же файл подключает local.Caddyfile.
+{$SURVEYS_DOMAIN} {
+	encode zstd gzip
+
+	reverse_proxy surveys-web:80
+
+	header {
+		# На сервере 180 дней. Локально SURVEYS_HSTS_MAX_AGE=0: браузер не закрепляет https за localhost.
+		Strict-Transport-Security "max-age={$SURVEYS_HSTS_MAX_AGE:15552000}"
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
