@@ -3,8 +3,12 @@ package io.github.eegov.surveys.survey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.eegov.surveys.submission.Submission;
+import io.github.eegov.surveys.submission.SubmissionRepository;
 import io.github.eegov.surveys.user.User;
 import io.github.eegov.surveys.user.UserRepository;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,6 +53,15 @@ class SurveyDraftServiceIT {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private SurveyQuestionService questionService;
+
+    @Autowired
+    private SurveyPublicationService publications;
+
+    @Autowired
+    private SubmissionRepository submissions;
 
     private Long alice;
     private Long bob;
@@ -166,21 +179,66 @@ class SurveyDraftServiceIT {
     }
 
     @Test
-    void publishedAndClosedSurveysAreNotChanged() {
+    void publishedAndClosedSurveysChangeOnlyTitleAndDescriptionAndAreNotDeleted() {
         for (SurveyStatus status : new SurveyStatus[] {SurveyStatus.PUBLISHED, SurveyStatus.CLOSED}) {
             Survey survey = new Survey(users.getReferenceById(alice), "Не черновик");
+            survey.setDescription("Старое описание");
             survey.setStatus(status);
+            survey.setAccessMode(AccessMode.AUTHENTICATED);
+            survey.setAttemptLimit(2);
+            survey.setPublicId("public_" + status.name().toLowerCase() + "_0123456789");
             Long id = surveys.save(survey).getId();
+            String before = "select status, access_mode, attempt_limit, public_id, author_id, created_at"
+                    + " from survey where id = ?";
+            Map<String, Object> kept = jdbcTemplate.queryForMap(before, id);
 
-            assertThatThrownBy(() -> drafts.get(alice, id)).isInstanceOf(SurveyNotDraftException.class);
-            assertThatThrownBy(() -> drafts.update(alice, id, "Изменено", null))
-                    .isInstanceOf(SurveyNotDraftException.class);
+            assertThat(drafts.get(alice, id).title()).isEqualTo("Не черновик");
+            SurveyDraft updated = drafts.update(alice, id, "  Исправленное название ", " ");
+            assertThat(updated.title()).isEqualTo("Исправленное название");
+            assertThat(updated.description()).isNull();
+            assertThat(drafts.get(alice, id)).isEqualTo(updated);
+            assertThatThrownBy(() -> drafts.update(alice, id, " ", null)).isInstanceOf(InvalidSurveyException.class);
+            assertThatThrownBy(() -> drafts.get(bob, id)).isInstanceOf(SurveyNotFoundException.class);
+            assertThatThrownBy(() -> drafts.update(bob, id, "Чужое", null))
+                    .isInstanceOf(SurveyNotFoundException.class);
             assertThatThrownBy(() -> drafts.delete(alice, id)).isInstanceOf(SurveyNotDraftException.class);
 
+            assertThat(jdbcTemplate.queryForMap(before, id)).isEqualTo(kept);
             assertThat(jdbcTemplate.queryForObject(
-                    "select title || ' ' || status from survey where id = ?", String.class, id))
-                    .isEqualTo("Не черновик " + status);
+                    "select title || '|' || coalesce(description, '-') from survey where id = ?", String.class, id))
+                    .isEqualTo("Исправленное название|-");
         }
+    }
+
+    @Test
+    void publishedSurveyWithRealSubmissionChangesTextButNotContentAndCanStillBeClosed() {
+        Long id = drafts.create(alice, "До публикации", "Описание").id();
+        SurveyQuestion question = questionService.addQuestion(alice, id, QuestionType.SINGLE_CHOICE, "Вопрос",
+                List.of("Да", "Нет"));
+        SurveyPublication published = publications.publish(alice, id);
+        submissions.saveAndFlush(new Submission(surveys.findById(id).orElseThrow(), "guest-cookie", null, false));
+
+        SurveyDraft updated = drafts.update(alice, id, "После публикации", "Уточнённое описание");
+
+        assertThat(updated.title()).isEqualTo("После публикации");
+        assertThatThrownBy(() -> questionService.addQuestion(alice, id, QuestionType.MULTIPLE_CHOICE, "Ещё",
+                List.of("А", "Б")))
+                .isInstanceOf(SurveyContentLockedException.class);
+        assertThatThrownBy(() -> questionService.updateQuestion(alice, id, question.id(),
+                QuestionType.SINGLE_CHOICE, "Другой текст")).isInstanceOf(SurveyContentLockedException.class);
+        assertThatThrownBy(() -> drafts.delete(alice, id)).isInstanceOf(SurveyNotDraftException.class);
+        assertThat(publications.getPublication(alice, id)).isEqualTo(published);
+
+        SurveyPublication closed = publications.close(alice, id);
+        assertThat(closed.status()).isEqualTo(SurveyStatus.CLOSED);
+        assertThat(closed.publicId()).isEqualTo(published.publicId());
+        assertThat(drafts.update(alice, id, "После закрытия", null).title()).isEqualTo("После закрытия");
+        assertThat(publications.getPublication(alice, id)).isEqualTo(closed);
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) || ' ' || min(text) from question where survey_id = ?", String.class, id))
+                .isEqualTo("1 Вопрос");
+        assertThat(jdbcTemplate.queryForObject("select count(*) from submission where survey_id = ?",
+                Long.class, id)).isOne();
     }
 
     @Test

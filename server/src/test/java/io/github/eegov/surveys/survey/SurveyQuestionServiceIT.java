@@ -287,7 +287,7 @@ class SurveyQuestionServiceIT {
     }
 
     @Test
-    void onlyChoiceQuestionsAreEditedHere() {
+    void rejectsInvalidTextOptionsAndUnconfirmedConversion() {
         Long survey = draftOf(alice);
         Long choice = addQuestion(alice, survey, "С выбором");
 
@@ -298,7 +298,7 @@ class SurveyQuestionServiceIT {
                     .isInstanceOf(InvalidQuestionException.class);
         }
 
-        // Текстовый вопрос появится в отдельной задаче; здесь он только читается и участвует в порядке.
+        // Текстовый вопрос участвует в порядке, но не принимает варианты.
         Long text = questions.save(new Question(surveys.getReferenceById(survey), 2, QuestionType.TEXT, "Мнение"))
                 .getId();
         assertThat(service.list(alice.getId(), survey)).extracting(SurveyQuestion::type)

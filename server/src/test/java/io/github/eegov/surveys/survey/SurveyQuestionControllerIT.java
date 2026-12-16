@@ -350,7 +350,7 @@ class SurveyQuestionControllerIT {
         // Границы длины, пустой текст, неразрывный пробел на границе длины (Java strip), TEXT и битый JSON.
         assertError(alice.post(base, createBody("TEXT", "Текстовый", List.of("Да"))),
                 HTTP_BAD_REQUEST, "VALIDATION_ERROR",
-                "Выберите тип вопроса: один вариант или несколько вариантов");
+                "У текстового вопроса нет вариантов ответа");
         assertError(alice.post(base, createBody("SINGLE_CHOICE", "я".repeat(
                         SurveyQuestionService.QUESTION_TEXT_MAX_LENGTH) + "\u00A0", List.of("Да"))),
                 HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Текст вопроса должен быть не длиннее 1000 символов");
@@ -378,6 +378,35 @@ class SurveyQuestionControllerIT {
 
         assertThat(readList(alice.get(base))).hasSize(2);
         assertThat(optionRows(saved.id())).containsExactly("1:" + maxOption);
+    }
+
+    @Test
+    void textAndOtherRoundTripAndChangeTypeAtomically() throws Exception {
+        Browser alice = registeredAndLoggedIn(ALICE);
+        Long id = createSurvey(ALICE, "Опрос", SurveyStatus.DRAFT);
+        String base = "/api/surveys/" + id + "/questions";
+        String text = """
+                {"type":"TEXT","text":"Комментарий","options":[]}
+                """;
+        String choice = """
+                {"type":"SINGLE_CHOICE","text":"Выбор","options":["Да"],"allowOther":true}
+                """;
+        SurveyQuestion first = read(alice.post(base, text), SurveyQuestion.class);
+        SurveyQuestion second = read(alice.post(base, choice), SurveyQuestion.class);
+        assertThat(first.type()).isEqualTo(QuestionType.TEXT);
+        assertThat(second.allowOther()).isTrue();
+        assertThat(readList(alice.get(base))).containsExactly(first, second);
+        String url = base + "/" + second.id();
+        assertThat(alice.patch(url, choice.replace("SINGLE_CHOICE", "TEXT")).statusCode())
+                .isEqualTo(HTTP_BAD_REQUEST);
+        assertThat(readList(alice.get(base))).containsExactly(first, second);
+        SurveyQuestion converted = read(alice.patch(url, text), SurveyQuestion.class);
+        assertThat(converted.allowOther()).isFalse();
+        assertThat(optionRows(second.id())).isEmpty();
+        SurveyQuestion restored = read(alice.patch(url, choice), SurveyQuestion.class);
+        assertThat(restored.allowOther()).isTrue();
+        assertThat(optionRows(second.id())).containsExactly("1:Да");
+        assertThat(readList(alice.get(base))).containsExactly(first, restored);
     }
 
     @Test

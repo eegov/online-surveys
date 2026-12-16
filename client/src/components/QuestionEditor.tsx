@@ -7,17 +7,24 @@ export interface AnswerOption {
   text: string;
 }
 
-export interface ChoiceQuestion {
+interface QuestionBase {
   id: number | string;
   text: string;
+}
+
+export interface ChoiceQuestion extends QuestionBase {
   type: 'SINGLE_CHOICE' | 'MULTIPLE_CHOICE';
   options: readonly AnswerOption[];
+  allowOther: boolean;
 }
+
+export type EditorQuestion =
+  ChoiceQuestion | (QuestionBase & { type: 'TEXT'; options?: never; allowOther?: never });
 
 interface QuestionEditorProps {
   // Родитель передаёт вопросы и варианты в порядке показа и сохраняет новый порядок.
-  questions: readonly ChoiceQuestion[];
-  onChange: (questions: ChoiceQuestion[]) => void;
+  questions: readonly EditorQuestion[];
+  onChange: (questions: EditorQuestion[]) => void;
   disabled?: boolean;
 }
 
@@ -31,6 +38,7 @@ function createQuestion(): ChoiceQuestion {
     type: 'SINGLE_CHOICE',
     text: '',
     options: [createOption(), createOption()],
+    allowOther: false,
   };
 }
 
@@ -104,31 +112,62 @@ function QuestionFields({
   update,
   disabled,
 }: {
-  question: ChoiceQuestion;
-  update: (question: ChoiceQuestion) => void;
   disabled: boolean;
+  question: EditorQuestion;
+  update: (question: EditorQuestion) => void;
 }) {
+  function changeType(type: string) {
+    const { options, allowOther, ...base } = question;
+    if (type === 'TEXT') {
+      if (
+        (allowOther || options?.some((option) => option.text.length > 0)) &&
+        !window.confirm(
+          'Варианты ответа и настройка «Другое» будут удалены. Перейти к текстовому ответу?',
+        )
+      )
+        return;
+      update({ ...base, type });
+    } else if (type === 'SINGLE_CHOICE' || type === 'MULTIPLE_CHOICE') {
+      update({
+        ...base,
+        type,
+        options: options ?? [createOption(), createOption()],
+        allowOther: allowOther ?? false,
+      });
+    }
+  }
+
   return (
     <>
       <div className={styles.fields}>
         <EditorText value={question.text} change={(text) => update({ ...question, text })} />
         <label>
           Тип ответа
-          <select
-            value={question.type}
-            onChange={(event) =>
-              update({
-                ...question,
-                type:
-                  event.target.value === 'MULTIPLE_CHOICE' ? 'MULTIPLE_CHOICE' : 'SINGLE_CHOICE',
-              })
-            }
-          >
+          <select value={question.type} onChange={(event) => changeType(event.target.value)}>
             <option value="SINGLE_CHOICE">Один вариант</option>
             <option value="MULTIPLE_CHOICE">Несколько вариантов</option>
+            <option value="TEXT">Свободный текст</option>
           </select>
         </label>
       </div>
+      {question.type !== 'TEXT' && (
+        <ChoiceOptions question={question} update={update} disabled={disabled} />
+      )}
+    </>
+  );
+}
+
+function ChoiceOptions({
+  question,
+  update,
+  disabled,
+}: {
+  disabled: boolean;
+  question: ChoiceQuestion;
+  update: (question: ChoiceQuestion) => void;
+}) {
+  return (
+    <>
       {question.options.length === 0 && <p role="alert">Добавьте хотя бы один вариант ответа.</p>}
       <OrderedList
         kind="Вариант"
@@ -145,18 +184,35 @@ function QuestionFields({
           />
         )}
       </OrderedList>
+      <label className={styles.other}>
+        <input
+          type="checkbox"
+          checked={question.allowOther}
+          disabled={disabled}
+          onChange={(event) => update({ ...question, allowOther: event.target.checked })}
+        />
+        Разрешить свой ответ «Другое»
+      </label>
     </>
   );
 }
 
 export function QuestionEditor({ questions, onChange, disabled = false }: QuestionEditorProps) {
+  // При повторном открытии не переносим в TEXT варианты из старых данных.
+  const items = questions.map((question) => {
+    if (question.type !== 'TEXT') return question;
+    const textQuestion = { ...question };
+    delete textQuestion.options;
+    delete textQuestion.allowOther;
+    return textQuestion;
+  });
   return (
     <div className={styles.editor}>
       <OrderedList
         kind="Вопрос"
-        items={questions}
-        create={createQuestion}
+        items={items}
         disabled={disabled}
+        create={createQuestion}
         onChange={onChange}
       >
         {(question, update) => (

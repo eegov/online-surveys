@@ -22,6 +22,33 @@ const initialQ11 = {
   options: [{ id: 102, text: 'Один' }],
 };
 
+it('меняет выбор с Другим на TEXT и сверяет результат после потери подтверждения', async () => {
+  const choice = { ...initialQ10, allowOther: true };
+  const text = { ...choice, type: 'TEXT', options: [], allowOther: false };
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(jsonResponse([choice]))
+    .mockImplementationOnce(async () => csrfResponse())
+    .mockResolvedValueOnce(jsonResponse([choice]))
+    .mockResolvedValueOnce(new Response(null, { status: 500 }))
+    .mockResolvedValueOnce(jsonResponse([text]));
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+  expect(await screen.findByRole('checkbox')).toBeChecked();
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'TEXT' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+  expect(await screen.findByText('Вопросы сохранены.')).toBeVisible();
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.getByRole('combobox')).toHaveValue('TEXT');
+  expect(request).toHaveBeenCalledTimes(5);
+  expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toEqual({
+    type: 'TEXT',
+    text: choice.text,
+    options: [],
+    allowOther: false,
+  });
+});
+
 const crudSequence = (() => {
   const patched = { ...initialQ10, type: 'MULTIPLE_CHOICE', text: 'Изменённый вопрос' };
   const addedOpt = { ...patched, options: [...patched.options, { id: 103, text: 'Иногда' }] };

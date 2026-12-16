@@ -278,3 +278,31 @@ it('показывает соседние Long в вопросах и вариа
   expect(await screen.findByText('2 пропуска')).toBeVisible();
   expect(screen.getByText('Ответ')).toBeVisible();
 });
+it('при возврате к результатам запускает один /me до нового запроса результатов', async () => {
+  const fetch = request().mockResolvedValueOnce(Response.json(data)).mockResolvedValueOnce(me());
+  open();
+  await screen.findByText('Ответ автора');
+  let finish!: (r: Response) => void;
+  fetch
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce(Response.json(data))
+    .mockResolvedValueOnce(me());
+  await act(async () => fireEvent.focus(window));
+  hidden();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api/auth/me',
+    '/api/surveys/42/results',
+    '/api/auth/me',
+    '/api/auth/me',
+  ]);
+  await act(async () => finish(me()));
+  expect(await screen.findByText('Ответ автора')).toBeVisible();
+  expect(fetch.mock.calls.slice(4).map(([url]) => url)).toEqual([
+    '/api/surveys/42/results',
+    '/api/auth/me',
+  ]);
+});

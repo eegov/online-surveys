@@ -17,6 +17,7 @@ import styles from './DraftForm.module.css';
 export interface DraftFormStatus {
   dirty: boolean;
   busy: boolean;
+  error?: boolean;
 }
 
 interface Props {
@@ -25,6 +26,9 @@ interface Props {
   onExpired: () => void;
   stayOnSave?: boolean;
   blockActions?: boolean;
+  freezeFields?: boolean;
+  settingsLocked?: boolean;
+  allowDelete?: boolean;
   onSaved?: (draft: Draft) => void;
   onBusyChange?: (busy: boolean) => void;
   onStatusChange?: (status: DraftFormStatus) => void;
@@ -40,6 +44,7 @@ function useDraftAction({
   draft,
   onExpired,
   stayOnSave,
+  allowDelete = true,
   blockActions,
   onSaved,
   onBusyChange,
@@ -102,6 +107,7 @@ function useDraftAction({
   function remove() {
     if (
       blockActions ||
+      !allowDelete ||
       !draft ||
       !window.confirm('Удалить опрос «' + draft.title + '»? Это действие нельзя отменить.')
     )
@@ -117,11 +123,13 @@ function useDraftAction({
 
 function DraftActions({
   editing,
+  allowDelete,
   pending,
   blocked,
   remove,
 }: {
   editing: boolean;
+  allowDelete: boolean;
   pending: 'saving' | 'deleting' | null;
   blocked: boolean;
   remove: () => void;
@@ -133,7 +141,7 @@ function DraftActions({
         {pending === 'saving' ? 'Сохраняем…' : editing ? 'Сохранить изменения' : 'Создать черновик'}
       </button>
       {!pending && <Link to="/surveys">К списку опросов</Link>}
-      {editing && (
+      {editing && allowDelete && (
         <button className={styles.remove} type="button" disabled={disabled} onClick={remove}>
           {pending === 'deleting' ? 'Удаляем…' : 'Удалить опрос'}
         </button>
@@ -221,46 +229,82 @@ function useDraftStatusReporter(
   descriptionValue: string,
   settingsChanged: boolean,
   busy: boolean,
+  error: boolean,
   onStatusChange?: (status: DraftFormStatus) => void,
 ) {
   const dirty = isDraftDirty(draft, titleValue, descriptionValue) || settingsChanged;
   useEffect(() => {
-    onStatusChange?.({ dirty, busy });
-  }, [dirty, busy, onStatusChange]);
+    onStatusChange?.({ dirty, busy, error });
+  }, [dirty, busy, error, onStatusChange]);
   useEffect(() => () => onStatusChange?.({ dirty: false, busy: false }), [onStatusChange]);
 }
 
+function useLimit(draft: Draft | undefined, locked: boolean | undefined) {
+  const initial = draft?.attemptLimit ?? null;
+  const [selected, setChoice] = useState(() => attemptLimitChoice(initial));
+  const choice = locked ? attemptLimitChoice(initial) : selected;
+  const value = readAttemptLimit(choice);
+  return {
+    choice,
+    setChoice,
+    invalid: value === undefined,
+    changed: value !== initial,
+    update: value === initial ? undefined : value,
+  };
+}
+
 function useDraftSettings(props: Props) {
-  const { draft } = props;
-  const initialLimit = draft?.attemptLimit ?? null;
-  const [choice, setChoice] = useState(() => attemptLimitChoice(initialLimit));
-  const attemptLimit = readAttemptLimit(choice);
-  const initialMode = draft?.accessMode ?? 'OPEN';
-  const [accessMode, setAccessMode] = useState<AccessMode>(initialMode);
+  const limit = useLimit(props.draft, props.settingsLocked);
+  const initialMode = props.draft?.accessMode ?? 'OPEN';
+  const [selectedMode, setAccessMode] = useState<AccessMode>(initialMode);
+  const accessMode = props.settingsLocked ? initialMode : selectedMode;
   const actions = useDraftAction({
     ...props,
     onSaved(saved) {
       setAccessMode(saved.accessMode ?? 'OPEN');
-      setChoice(attemptLimitChoice(saved.attemptLimit ?? null));
+      limit.setChoice(attemptLimitChoice(saved.attemptLimit ?? null));
       props.onSaved?.(saved);
     },
   });
-  const modeChanged = accessMode !== initialMode;
-  const limitChanged = attemptLimit !== initialLimit;
-  const fields = {
-    accessMode: !draft || modeChanged ? accessMode : undefined,
-    attemptLimit: limitChanged ? attemptLimit : undefined,
-  };
+  const modeUpdate = props.draft && accessMode === initialMode ? undefined : accessMode;
   return {
     ...actions,
-    fields,
     accessMode,
     setAccessMode,
-    choice,
-    setChoice,
-    invalid: attemptLimit === undefined,
-    dirty: modeChanged || limitChanged,
+    modeUpdate,
+    limit,
+    dirty: accessMode !== initialMode || limit.changed,
   };
+}
+
+function AccessSettings({
+  settings,
+  disabled,
+}: {
+  settings: ReturnType<typeof useDraftSettings>;
+  disabled: boolean;
+}) {
+  const { accessMode, setAccessMode, clearNotice } = settings;
+  return (
+    <>
+      <AccessModeField
+        value={accessMode}
+        disabled={disabled}
+        onChange={(value) => {
+          setAccessMode(value);
+          clearNotice();
+        }}
+      />
+      <AttemptLimitField
+        value={settings.limit.choice}
+        disabled={disabled}
+        onChange={(value) => {
+          settings.limit.setChoice(value);
+          clearNotice();
+        }}
+      />
+    </>
+  );
 }
 
 export function DraftForm(props: Props) {
@@ -268,13 +312,22 @@ export function DraftForm(props: Props) {
   const blockActions = Boolean(props.blockActions);
   const settings = useDraftSettings(props);
   const { save, remove, pending, error, notice, clearNotice } = settings;
+  const { modeUpdate } = settings;
   const titleInput = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState('');
   const [titleValue, setTitleValue] = useState(draft?.title ?? '');
   const [descriptionValue, setDescriptionValue] = useState(draft?.description ?? '');
 
   const busy = pending !== null;
-  useDraftStatusReporter(draft, titleValue, descriptionValue, settings.dirty, busy, onStatusChange);
+  useDraftStatusReporter(
+    draft,
+    titleValue,
+    descriptionValue,
+    settings.dirty,
+    busy,
+    !!error,
+    onStatusChange,
+  );
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -289,11 +342,16 @@ export function DraftForm(props: Props) {
     }
     setValidation('');
     const description = String(data.get('description'));
-    if (settings.invalid) {
+    if (settings.limit.invalid) {
       event.currentTarget.reportValidity();
       return;
     }
-    save({ title, description: description || null, ...settings.fields });
+    save({
+      title,
+      description: description || null,
+      accessMode: modeUpdate,
+      attemptLimit: settings.limit.update,
+    });
   }
 
   return (
@@ -302,7 +360,7 @@ export function DraftForm(props: Props) {
         draft={draft}
         titleInput={titleInput}
         validation={validation}
-        locked={busy}
+        locked={busy || !!props.freezeFields}
         onTitleChange={(value) => {
           setTitleValue(value);
           setValidation('');
@@ -313,25 +371,14 @@ export function DraftForm(props: Props) {
           clearNotice();
         }}
       />
-      <AccessModeField
-        value={settings.accessMode}
-        disabled={busy || blockActions}
-        onChange={(value) => {
-          settings.setAccessMode(value);
-          clearNotice();
-        }}
-      />
-      <AttemptLimitField
-        value={settings.choice}
-        disabled={busy || blockActions}
-        onChange={(value) => {
-          settings.setChoice(value);
-          clearNotice();
-        }}
+      <AccessSettings
+        settings={settings}
+        disabled={busy || blockActions || !!props.settingsLocked}
       />
       <DraftFeedback error={error} notice={notice} />
       <DraftActions
         editing={Boolean(draft)}
+        allowDelete={props.allowDelete !== false}
         pending={pending}
         blocked={blockActions}
         remove={remove}

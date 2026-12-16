@@ -5,16 +5,19 @@ import io.github.eegov.surveys.user.UserRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.util.List;
+import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Создание, чтение, изменение названия, описания и режима доступа и удаление черновика опроса его автором.
+ * Автор управляет черновиком и может менять название и описание опроса после публикации.
  *
  * <p>Идентификатор автора передаёт вызывающий слой, которому он известен достоверно (например, из сессии
  * вошедшего пользователя); сервис ему доверяет и сам вход не проверяет. Опрос другого автора не отличается
- * от несуществующего: {@link SurveyNotFoundException}. Опубликованные и закрытые опросы сервис не меняет:
- * {@link SurveyNotDraftException}.
+ * от несуществующего: {@link SurveyNotFoundException}. Название и описание автор читает и меняет в любом
+ * состоянии опроса, и после публикации. В опубликованном опросе режим доступа, лимит и публичный
+ * идентификатор при этом не меняются. Удалить можно только черновик: {@link SurveyNotDraftException}.
+ * Состав вопросов и вариантов меняет {@link SurveyQuestionService}, тоже только у черновика.
  */
 @Service
 @Transactional
@@ -61,16 +64,25 @@ public class SurveyDraftService {
 
     @Transactional(readOnly = true)
     public SurveyDraft get(Long authorId, Long surveyId) {
-        return SurveyDraft.of(ownDraft(authorId, surveyId, LockModeType.NONE));
+        return SurveyDraft.of(ownSurvey(authorId, surveyId, LockModeType.NONE));
     }
 
+    /**
+     * Меняет только название и описание. Строка опроса читается под {@link LockModeType#PESSIMISTIC_WRITE},
+     * поэтому одновременная публикация или закрытие не откатываются устаревшим состоянием из этой транзакции.
+     */
     public SurveyDraft update(Long authorId, Long surveyId, String title, String description) {
         return update(authorId, surveyId, title, description, null, null);
     }
 
     public SurveyDraft update(Long authorId, Long surveyId, String title, String description, AccessMode accessMode,
             LimitChange limitChange) {
-        Survey survey = ownDraft(authorId, surveyId, LockModeType.PESSIMISTIC_WRITE);
+        Survey survey = ownSurvey(authorId, surveyId, LockModeType.PESSIMISTIC_WRITE);
+        boolean modeChanged = accessMode != null && accessMode != survey.getAccessMode();
+        boolean limitChanged = limitChange != null && !Objects.equals(limitChange.value(), survey.getAttemptLimit());
+        if (survey.getStatus() != SurveyStatus.DRAFT && (modeChanged || limitChanged)) {
+            throw new SurveySettingsLockedException();
+        }
         survey.setTitle(validTitle(title));
         survey.setDescription(normalizedDescription(description));
         applySettings(survey, accessMode, limitChange);
@@ -92,11 +104,20 @@ public class SurveyDraftService {
         surveys.flush();
     }
 
-    /**
-     * Загружает черновик владельца; для изменяющих операций берёт {@link LockModeType#PESSIMISTIC_WRITE}
-     * и проверяет владельца и статус по актуальной зафиксированной строке до изменения или удаления.
-     */
+    /** Черновик владельца: состояние проверяется по строке, уже прочитанной под блокировкой. */
     private Survey ownDraft(Long authorId, Long surveyId, LockModeType lock) {
+        Survey survey = ownSurvey(authorId, surveyId, lock);
+        if (survey.getStatus() != SurveyStatus.DRAFT) {
+            throw new SurveyNotDraftException(surveyId, survey.getStatus());
+        }
+        return survey;
+    }
+
+    /**
+     * Загружает опрос владельца в любом состоянии; для изменяющих операций берёт
+     * {@link LockModeType#PESSIMISTIC_WRITE} и проверяет владельца по актуальной зафиксированной строке.
+     */
+    private Survey ownSurvey(Long authorId, Long surveyId, LockModeType lock) {
         List<Survey> found = entityManager.createQuery(
                         "select s from Survey s where s.id = :id and s.author.id = :authorId", Survey.class)
                 .setParameter("id", surveyId)
@@ -106,11 +127,7 @@ public class SurveyDraftService {
         if (found.isEmpty()) {
             throw new SurveyNotFoundException(surveyId);
         }
-        Survey survey = found.getFirst();
-        if (survey.getStatus() != SurveyStatus.DRAFT) {
-            throw new SurveyNotDraftException(surveyId, survey.getStatus());
-        }
-        return survey;
+        return found.getFirst();
     }
 
     /**

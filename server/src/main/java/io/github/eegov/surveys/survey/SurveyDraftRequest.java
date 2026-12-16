@@ -16,7 +16,8 @@ public class SurveyDraftRequest {
     private String description;
     @JsonProperty
     private String accessMode;
-    private SurveyDraftService.LimitChange limitChange;
+    private boolean hasLimit;
+    private Object rawLimit;
 
     String title() {
         return title;
@@ -29,14 +30,18 @@ public class SurveyDraftRequest {
     // При отсутствии поля Jackson не вызывает setter. Явный null снимает ограничение.
     @JsonSetter("attemptLimit")
     void setAttemptLimit(Object value) {
-        if (value != null && !(value instanceof Integer)) {
-            throw new InvalidSurveyException("Лимит должен быть целым числом от 1 до 2147483647");
-        }
-        limitChange = new SurveyDraftService.LimitChange((Integer) value);
+        hasLimit = true;
+        rawLimit = value;
     }
 
     SurveyDraftService.LimitChange limitChange() {
-        return limitChange;
+        if (!hasLimit) {
+            return null;
+        }
+        if (rawLimit != null && !(rawLimit instanceof Integer)) {
+            throw new InvalidSurveyException("Лимит должен быть целым числом от 1 до 2147483647");
+        }
+        return new SurveyDraftService.LimitChange((Integer) rawLimit);
     }
 
     AccessMode requestedMode() {
