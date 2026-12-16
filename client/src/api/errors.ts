@@ -4,9 +4,9 @@ const clientErrors: Record<number, Record<string, string[]>> = {
     VALIDATION_ERROR: [
       'Проверьте введённые данные',
       'Некорректный формат запроса',
-      'Укажите email',
-      'Некорректный email',
-      'Email должен быть не длиннее 255 символов',
+      'Укажите логин',
+      'Логин должен быть не длиннее 255 символов',
+      'Уберите управляющие символы из логина',
       'Укажите пароль',
       'Пароль должен содержать от 8 до 72 символов',
       'Пароль слишком длинный: используйте до 36 символов кириллицы или до 72 латинских',
@@ -14,7 +14,7 @@ const clientErrors: Record<number, Record<string, string[]>> = {
   },
   401: {
     UNAUTHORIZED: ['Требуется вход в систему'],
-    BAD_CREDENTIALS: ['Неверный email или пароль'],
+    BAD_CREDENTIALS: ['Неверный логин или пароль'],
   },
   403: {
     FORBIDDEN: ['Недостаточно прав для этого действия'],
@@ -24,7 +24,9 @@ const clientErrors: Record<number, Record<string, string[]>> = {
     ],
   },
   404: { NOT_FOUND: ['Ресурс не найден', 'Опрос не найден'] },
-  409: { EMAIL_TAKEN: ['Пользователь с таким email уже зарегистрирован', 'Почта уже занята'] },
+  409: {
+    EMAIL_TAKEN: ['Этот логин уже занят'],
+  },
 };
 
 function isPublicMessage(allowed: Record<string, string[]>, code: unknown, message: unknown) {

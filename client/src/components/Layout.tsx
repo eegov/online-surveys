@@ -77,7 +77,7 @@ export function Layout({ session, retry, recheck, onLogout }: Props) {
       </header>
       <main className="content">
         <div hidden={unconfirmed} inert={unconfirmed}>
-          <Outlet />
+          <Outlet context={session.kind} />
         </div>
         <SessionNotice session={session} retry={retry} recheck={recheck} />
         {error && (

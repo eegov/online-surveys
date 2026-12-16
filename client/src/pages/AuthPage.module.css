@@ -1,0 +1,16 @@
+.form input[name] {
+  margin-bottom: 0;
+}
+
+.form input[aria-invalid='true'] {
+  border-color: #cf222e;
+}
+
+.feedback {
+  min-height: 1.5em;
+  font-size: 0.9375rem;
+}
+
+.form input[autocomplete='new-password'] + .feedback {
+  min-height: 3em;
+}
