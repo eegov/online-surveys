@@ -69,7 +69,7 @@ describe('доступность опроса', () => {
     expect(link).toHaveAttribute('href', '/login');
     fireEvent.click(link);
     expect(await screen.findByRole('heading', { name: 'Вход' })).toBeVisible();
-    expect(screen.getByLabelText('Электронная почта')).toBeVisible();
+    expect(screen.getByLabelText('Логин')).toBeVisible();
     expect(screen.getByLabelText('Пароль')).toBeVisible();
   });
 });
