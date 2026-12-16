@@ -161,7 +161,7 @@ class SurveyQuestionControllerIT {
         Browser alice = registeredAndLoggedIn(ALICE);
         registeredAndLoggedIn(BOB);
         Long aliceSurvey = createSurvey(ALICE, "Алиса", SurveyStatus.DRAFT);
-        Long bobId = users.findByEmail(BOB).orElseThrow().getId();
+        Long bobId = users.findByLogin(BOB).orElseThrow().getId();
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("type", "SINGLE_CHOICE");
@@ -488,8 +488,8 @@ class SurveyQuestionControllerIT {
         }
     }
 
-    private Long createSurvey(String authorEmail, String title, SurveyStatus status) {
-        User author = users.findByEmail(authorEmail).orElseThrow();
+    private Long createSurvey(String authorLogin, String title, SurveyStatus status) {
+        User author = users.findByLogin(authorLogin).orElseThrow();
         Survey survey = new Survey(author, title);
         survey.setStatus(status);
         return surveys.saveAndFlush(survey).getId();
@@ -512,10 +512,10 @@ class SurveyQuestionControllerIT {
                 String.class, questionId);
     }
 
-    private Browser registeredAndLoggedIn(String email) throws Exception {
+    private Browser registeredAndLoggedIn(String login) throws Exception {
         Browser browser = new Browser();
         browser.fetchCsrfToken();
-        String credentials = jsonMapper.writeValueAsString(Map.of("email", email, "password", PASSWORD));
+        String credentials = jsonMapper.writeValueAsString(Map.of("login", login, "password", PASSWORD));
         assertThat(browser.post("/api/auth/register", credentials).statusCode()).isEqualTo(HTTP_CREATED);
         assertThat(browser.post("/api/auth/login", credentials).statusCode()).isEqualTo(HTTP_OK);
         return browser;

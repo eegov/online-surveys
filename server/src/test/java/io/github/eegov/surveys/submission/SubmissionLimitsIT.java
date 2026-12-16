@@ -55,7 +55,7 @@ class SubmissionLimitsIT {
     @BeforeEach
     void prepareAuthor() {
         jdbc.update("delete from users");
-        author = jdbc.queryForObject("insert into users (email, password_hash) values ('author@example.com', 'x')"
+        author = jdbc.queryForObject("insert into users (login, password_hash) values ('author@example.com', 'x')"
                 + " returning id", Long.class);
     }
 

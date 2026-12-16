@@ -7,7 +7,7 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 
 /**
- * Загружает пользователя для проверки пароля при входе. Email ищется без учёта регистра.
+ * Загружает пользователя для проверки пароля при входе. Логин ищется без учёта регистра.
  */
 @Service
 public class AuthUserDetailsService implements UserDetailsService {
@@ -19,8 +19,8 @@ public class AuthUserDetailsService implements UserDetailsService {
     }
 
     @Override
-    public UserDetails loadUserByUsername(String email) {
-        return users.findByEmailIgnoreCase(AuthService.normalizeEmail(email))
+    public UserDetails loadUserByUsername(String login) {
+        return users.findByLoginIgnoreCase(AuthService.normalizeLogin(login))
                 .map(AuthUser::new)
                 .orElseThrow(() -> new UsernameNotFoundException("User not found"));
     }

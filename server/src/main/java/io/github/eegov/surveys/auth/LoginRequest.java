@@ -5,16 +5,16 @@ import jakarta.validation.constraints.NotBlank;
 /**
  * Данные входа.
  *
- * @param email    логин в любом регистре
+ * @param login    логин в любом регистре
  * @param password пароль
  */
 public record LoginRequest(
-        @LoginName String email,
+        @LoginName String login,
 
         @NotBlank(message = "Укажите пароль")
         String password) {
 
     public LoginRequest {
-        email = email == null ? null : AuthService.normalizeEmail(email);
+        login = login == null ? null : AuthService.normalizeLogin(login);
     }
 }

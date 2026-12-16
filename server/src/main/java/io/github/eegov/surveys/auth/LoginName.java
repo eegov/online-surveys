@@ -18,7 +18,7 @@ import java.lang.annotation.Target;
 @Pattern(regexp = "[^\\p{Cc}]*", message = "Уберите управляющие символы из логина")
 @Size(max = LoginName.MAX_LENGTH, message = "Логин должен быть не длиннее 255 символов")
 public @interface LoginName {
-    /** Длина столбца users.email. */
+    /** Длина столбца users.login. */
     int MAX_LENGTH = 255;
 
     String message() default "Некорректный логин";

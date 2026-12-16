@@ -85,7 +85,7 @@ class PublicSurveyIT {
     @BeforeEach
     void prepareAuthor() {
         jdbc.update("delete from users");
-        author = jdbc.queryForObject("insert into users (email, password_hash) values (?, 'x') returning id",
+        author = jdbc.queryForObject("insert into users (login, password_hash) values (?, 'x') returning id",
                 Long.class, AUTHOR);
     }
 
@@ -156,7 +156,7 @@ class PublicSurveyIT {
         for (String mode : List.of("OPEN", "AUTHENTICATED")) {
             Browser owner = new Browser();
             owner.signIn("owner-" + mode.toLowerCase() + "@example.test");
-            author = jdbc.queryForObject("select id from users where email = ?", Long.class,
+            author = jdbc.queryForObject("select id from users where login = ?", Long.class,
                     "owner-" + mode.toLowerCase() + "@example.test");
             String survey = survey(mode, 1);
             long id = surveyId(survey);
@@ -345,7 +345,7 @@ class PublicSurveyIT {
         Browser guest = new Browser();
         Browser member = new Browser();
         member.signIn("member@example.com");
-        long memberId = jdbc.queryForObject("select id from users where email = ?", Long.class,
+        long memberId = jdbc.queryForObject("select id from users where login = ?", Long.class,
                 "member@example.com");
 
         assertThat(guest.pass(open, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
@@ -513,8 +513,8 @@ class PublicSurveyIT {
             assertThat(get("/api/auth/csrf").statusCode()).isEqualTo(HttpStatus.NO_CONTENT.value());
         }
 
-        void signIn(String email) throws IOException, InterruptedException {
-            String credentials = jsonMapper.writeValueAsString(Map.of("email", email, "password", "secret-password"));
+        void signIn(String login) throws IOException, InterruptedException {
+            String credentials = jsonMapper.writeValueAsString(Map.of("login", login, "password", "secret-password"));
             post("/api/auth/register", credentials);
             assertThat(post("/api/auth/login", credentials).statusCode()).isEqualTo(HttpStatus.OK.value());
         }

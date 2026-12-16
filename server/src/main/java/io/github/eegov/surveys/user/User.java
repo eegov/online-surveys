@@ -19,9 +19,9 @@ public class User {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /** Уникален без учёта регистра: индекс по {@code lower(email)} в схеме. */
+    /** Уникален без учёта регистра: индекс по {@code lower(login)} в схеме. */
     @Column(nullable = false)
-    private String email;
+    private String login;
 
     @Column(name = "password_hash", nullable = false)
     private String passwordHash;
@@ -32,8 +32,8 @@ public class User {
     protected User() {
     }
 
-    public User(String email, String passwordHash) {
-        this.email = email;
+    public User(String login, String passwordHash) {
+        this.login = login;
         this.passwordHash = passwordHash;
     }
 
@@ -41,8 +41,8 @@ public class User {
         return id;
     }
 
-    public String getEmail() {
-        return email;
+    public String getLogin() {
+        return login;
     }
 
     public String getPasswordHash() {

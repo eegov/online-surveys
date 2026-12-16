@@ -42,9 +42,9 @@ public class AuthExceptionHandler {
         return ErrorResponse.INTERNAL_ERROR;
     }
 
-    @ExceptionHandler(EmailTakenException.class)
+    @ExceptionHandler(LoginTakenException.class)
     @ResponseStatus(HttpStatus.CONFLICT)
-    public ErrorResponse emailTaken() {
-        return new ErrorResponse("EMAIL_TAKEN", "Этот логин уже занят");
+    public ErrorResponse loginTaken() {
+        return new ErrorResponse("LOGIN_TAKEN", "Этот логин уже занят");
     }
 }

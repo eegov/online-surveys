@@ -67,7 +67,7 @@ class SubmissionAttemptsIT {
     void prepareForm() {
         attempts = new SubmissionAttempts(service, clock);
         session = new SessionAttempts();
-        long author = insert("insert into users (email, password_hash) values (?, 'hash')",
+        long author = insert("insert into users (login, password_hash) values (?, 'hash')",
                 UUID.randomUUID() + "@test");
         survey = insert("insert into survey (author_id, title, status) values (?, 'Опрос', 'PUBLISHED')", author);
         question = insert("""

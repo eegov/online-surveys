@@ -7,11 +7,11 @@ import jakarta.validation.constraints.Size;
 /**
  * Данные регистрации.
  *
- * @param email    логин, уникальный без учёта регистра. Имя поля сохранено для совместимости
+ * @param login    логин, уникальный без учёта регистра
  * @param password пароль от 8 до 72 символов
  */
 public record RegisterRequest(
-        @LoginName String email,
+        @LoginName String login,
 
         @NotBlank(message = "Укажите пароль")
         @Size(min = RegisterRequest.PASSWORD_MIN_LENGTH, max = RegisterRequest.PASSWORD_MAX_LENGTH,
@@ -23,7 +23,7 @@ public record RegisterRequest(
 
     /** Проверяем длину логина после нормализации, как при записи в БД. */
     public RegisterRequest {
-        email = email == null ? null : AuthService.normalizeEmail(email);
+        login = login == null ? null : AuthService.normalizeLogin(login);
     }
 
     /**
