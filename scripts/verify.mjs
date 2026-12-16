@@ -3,8 +3,8 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const target = process.argv[2];
-if (target !== 'server' && target !== 'client') {
-  throw new Error('Expected server or client');
+if (!['scripts', 'server', 'client'].includes(target)) {
+  throw new Error('Expected scripts, server or client');
 }
 
 const cwd = fileURLToPath(new URL(`../${target}/`, import.meta.url));
@@ -16,7 +16,10 @@ function run(command) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-if (target === 'server') {
+if (target === 'scripts') {
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  run(`${python} -m unittest discover -s . -p "test_*.py"`);
+} else if (target === 'server') {
   const wrapper = process.platform === 'win32' ? '.\\mvnw.cmd' : './mvnw';
   run(`${wrapper} -B -ntp checkstyle:check verify`);
 } else {

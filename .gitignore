@@ -25,3 +25,4 @@ metrics.md
 .DS_Store
 
 e2e-results/
+__pycache__/

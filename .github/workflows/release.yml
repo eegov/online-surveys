@@ -3,7 +3,9 @@ name: Release
 # Релиз создаётся тегом vX.Y.Z на master по завершении этапа разработки (см. CONTRIBUTING.md).
 # Job measure заново проверяет и собирает проект и снимает метрики качества на момент этапа,
 # job publish публикует GitHub Release с артефактами и таблицей метрик.
-# Запуск вручную (workflow_dispatch) только снимает метрики, без релиза.
+# Запуск вручную (workflow_dispatch) только снимает метрики, без релиза, даже если выбран тег.
+# Метрики процесса и CI считаются за период от слияния предыдущего релиза до слияния этого
+# (scripts/collect_metrics.py), пропавший отчёт или сбой GitHub API останавливает релиз.
 on:
   push:
     tags: ['v*.*.*']
@@ -67,7 +69,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
-          python3 scripts/collect_metrics.py --git --github ${TAG:+--tag "$TAG"} \
+          python3 scripts/collect_metrics.py --git --github ${TAG:+--tag "$TAG"} --strict \
             --json metrics.json --md metrics.md --summary
 
       - name: Package artifacts
@@ -86,7 +88,7 @@ jobs:
   publish:
     name: publish
     needs: measure
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     # Право записи нужно только здесь, и здесь не выполняется код зависимостей.
     permissions:
@@ -101,15 +103,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        # Текст релиза: таблица метрик, под ней список PR, который GitHub генерирует сам.
+        # Текст релиза: таблица метрик, под ней список PR, который GitHub генерирует сам,
+        # начиная с того же предыдущего тега, от которого считались метрики.
         # Тег с суффиксом (v0.1.0-alpha.1) публикуется как pre-release.
         run: |
           prerelease=()
           if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
+          prev=$(jq -r '.previous_tag // empty' release/metrics.json)
+          start=()
+          if [[ -n "$prev" ]]; then start=(--notes-start-tag "$prev"); fi
           gh release create "$TAG" release/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "$TAG" \
             --notes-file release/metrics.md \
             --generate-notes \
             --verify-tag \
+            "${start[@]}" \
             "${prerelease[@]}"

@@ -199,11 +199,12 @@ npm run e2e:demo    # видимый Chromium с паузами на ключе�
 
 ## Проверки
 
-Из корня репозитория запустите одну из команд. Нужны Node.js 24 и npm, для сервера также JDK 21
-и работающий Docker. В PowerShell можно использовать `npm.cmd` вместо `npm`.
+Из корня репозитория запустите одну из команд. Нужны Node.js 24 и npm, Python 3 для тестов
+`scripts`, для сервера также JDK 21 и работающий Docker. В PowerShell можно использовать `npm.cmd` вместо `npm`.
 
 ```bash
-npm run verify          # сначала сервер, затем клиент
+npm run verify          # тесты scripts, затем сервер и клиент
+npm run verify:scripts  # unittest сборщика метрик scripts/collect_metrics.py
 npm run verify:server   # Checkstyle, Maven verify, тесты с покрытием и сборка JAR
 npm run verify:client   # ESLint, Prettier, Vitest с покрытием и сборка клиента
 ```
