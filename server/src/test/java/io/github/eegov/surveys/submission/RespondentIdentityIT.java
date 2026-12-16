@@ -148,11 +148,11 @@ class RespondentIdentityIT {
     }
 
     @Test
-    void onlyOwnerStartsTestAttemptWithSeparateKey() throws Exception {
+    void onlyOwnerStartsTestAttemptAndOwnPublicLinkGivesSameTestIdentity() throws Exception {
         Identity test = read(owner.post(BASE + closedToGuests + "/test", ""));
         assertThat(test).isEqualTo(new Identity("test:" + ownerId, ownerId, true));
-        assertThat(read(owner.identify(closedToGuests, ""))).isEqualTo(new Identity("user:" + ownerId, ownerId, false));
-        assertThat(read(owner.identify(open, "")).test()).isFalse();
+        assertThat(read(owner.identify(closedToGuests, ""))).isEqualTo(test);
+        assertThat(read(owner.identify(open, ""))).isEqualTo(test);
 
         Browser stranger = new Browser();
         stranger.signIn("stranger@example.com", true);

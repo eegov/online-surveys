@@ -1,5 +1,6 @@
 package io.github.eegov.surveys.submission;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.github.eegov.surveys.submission.SubmissionService.Attempt;
 import java.time.Clock;
 import java.util.List;
@@ -30,13 +31,13 @@ class SubmissionAttempts {
     }
 
     /** Открытая форма: всё, что можно отдать клиенту. */
-    record OpenedForm(String key, ResponseSurvey form) {
+    record OpenedForm(String key, ResponseSurvey form, @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean test) {
     }
 
     /** Проверяет доступ, резервирует номер прохождения и запоминает форму в сессии. В базу ничего не пишет. */
     OpenedForm open(SessionAttempts attempts, long surveyId, SubmissionAccess access) {
         Attempt attempt = service.open(surveyId, access);
-        return new OpenedForm(attempts.add(attempt, clock.instant()), attempt.form());
+        return new OpenedForm(attempts.add(attempt, clock.instant()), attempt.form(), attempt.test());
     }
 
     /**

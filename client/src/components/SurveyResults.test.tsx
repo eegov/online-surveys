@@ -53,6 +53,14 @@ function reach() {
   return screen.getByRole('region', { name: 'Показатели охвата' });
 }
 
+it('сворачивает длинные ответы, сохраняя исходный текст', () => {
+  const long = 'а'.repeat(5000);
+  ready({ ...results, questions: [{ type: 'TEXT', id: 1, text: 'Тема', answers: [long] }] });
+  const summary = screen.getByText('Показать полностью');
+  expect(summary.closest('details')).not.toHaveAttribute('open');
+  expect(screen.getByText(long)).toBeInTheDocument();
+});
+
 describe('Показатели охвата', () => {
   const sample = {
     ...results,

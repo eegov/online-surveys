@@ -52,7 +52,7 @@ function Attempt({ publicId }: { publicId: string }) {
     }
   }
 
-  return <ResponseForm key={key} survey={form} onSubmit={send} />;
+  return <ResponseForm key={key} test={result.test === true} survey={form} onSubmit={send} />;
 }
 
 export function ResponsePage({ sessionId }: { sessionId?: string | number }) {

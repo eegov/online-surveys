@@ -78,6 +78,20 @@
   font: inherit;
 }
 
+.counter {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 12px;
+  margin-top: 6px;
+  font-size: 0.875rem;
+  color: #4b5560;
+}
+
+.counter .error {
+  margin: 0 auto 0 0;
+}
+
 .form button {
   min-height: 44px;
   font: inherit;

@@ -238,3 +238,31 @@ describe('Отправка', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });
+
+it.each(['Ваш ответ', 'Ваш вариант'])(
+  'отклоняет слишком большую вставку без потери ввода: %s',
+  (name) => {
+    const { submit } = show(name === 'Ваш ответ' ? [text] : [single]);
+    if (name === 'Ваш вариант') select('Другое');
+    const field = screen.getByRole('textbox', { name });
+    write('Начало', name);
+    expect(fireEvent.paste(field, { clipboardData: { getData: () => 'я'.repeat(100000) } })).toBe(
+      false,
+    );
+    expect(field).toHaveValue('Начало');
+    expect(screen.getByRole('alert')).toHaveTextContent('не вставлен');
+    expect(field).toHaveAttribute('maxlength', '4000');
+    write('😀'.repeat(2000), name);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(submit).not.toHaveBeenCalled();
+  },
+);
+
+it('учитывает выделение и переносы строк при вставке', () => {
+  show([text]);
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox');
+  write('а'.repeat(4000));
+  field.setSelectionRange(0, 2);
+  expect(fireEvent.paste(field, { clipboardData: { getData: () => 'б\r\n' } })).toBe(true);
+  expect(fireEvent.paste(field, { clipboardData: { getData: () => 'б\r\nг' } })).toBe(false);
+});
