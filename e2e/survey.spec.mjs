@@ -30,11 +30,13 @@ async function registerAndLogin(page, role) {
     await page.getByLabel('Логин', { exact: true }).fill(account);
     await page.getByLabel('Пароль', { exact: true }).fill(password);
   }
+  await expect(page.getByRole('heading', { name: 'Регистрация', exact: true })).toBeVisible();
   await fill();
   await button(page, 'Зарегистрироваться').click();
   await expect(page.getByRole('heading', { name: 'Аккаунт создан' })).toBeVisible();
   await shot(page, role === 'author' ? '01-author-signup' : '09-respondent-signup');
   await link(page.getByRole('main'), 'Войти').click();
+  await expect(page.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible();
   await fill();
   await button(page, 'Войти').click();
   await expect(link(page, 'Создать опрос')).toBeVisible();
