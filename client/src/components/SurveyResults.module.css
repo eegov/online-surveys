@@ -104,6 +104,26 @@
   white-space: pre-wrap;
 }
 
+.answers details[open] .preview,
+.answers details[open] .expand,
+.answers details:not([open]) .collapse {
+  display: none;
+}
+
+.preview {
+  display: block;
+  line-height: 1.5;
+  color: #24292f;
+}
+
+.answers summary {
+  display: block;
+  cursor: pointer;
+  color: #0969da;
+  min-height: 44px;
+  line-height: 44px;
+}
+
 .results button {
   min-height: 44px;
   padding: 8px 16px;

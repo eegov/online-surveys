@@ -39,6 +39,10 @@ class SubmissionService {
             this.form = form;
         }
 
+        boolean test() {
+            return respondent.test();
+        }
+
         ResponseSurvey form() {
             return form;
         }
