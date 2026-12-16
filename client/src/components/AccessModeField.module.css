@@ -35,7 +35,7 @@
 
 .option small {
   grid-column: 2;
-  color: #485462;
+  color: var(--muted);
   font-size: 0.9375rem;
   font-weight: 400;
 }

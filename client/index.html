@@ -2,7 +2,24 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Применяем тему до первой отрисовки и загрузки React.
+      const root = document.documentElement;
+      try {
+        const theme = localStorage.getItem('theme');
+        if (theme === 'light' || theme === 'dark') root.style.colorScheme = theme;
+      } catch {
+        // При запрете хранилища остаётся системная схема.
+      }
+      root.dataset.theme =
+        root.style.colorScheme ||
+        (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    </script>
+    <link rel="icon" type="image/png" sizes="512x512" href="/egov-512.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/egov-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/egov-16.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/egov-180.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Онлайн-опросы</title>
   </head>

@@ -52,7 +52,10 @@ function FilteredSurveys({ surveys }: Props) {
             <tr>
               <th scope="col">Название</th>
               <th scope="col">Состояние</th>
-              <th scope="col">Завершённые прохождения</th>
+              <th scope="col" className={styles.count}>
+                Завершённые прохождения
+              </th>
+              <th scope="col">Действия</th>
             </tr>
           </thead>
           <tbody>
@@ -70,9 +73,11 @@ function FilteredSurveys({ surveys }: Props) {
                     </Link>
                   )}
                 </td>
-                <td>
+                <td className={styles.count}>
                   <span aria-hidden="true">Завершённые прохождения</span>
-                  {survey.completedCount}{' '}
+                  {survey.completedCount}
+                </td>
+                <td>
                   <Link
                     className={styles.results}
                     to={'/surveys/' + survey.id + '/results'}

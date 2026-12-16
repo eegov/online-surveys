@@ -58,6 +58,9 @@ jobs:
         working-directory: client
         run: npm run format:check
 
+      - name: Scripts / metrics collector tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
       - name: Lint metrics to job summary
         if: always()
         run: python3 scripts/collect_metrics.py --summary

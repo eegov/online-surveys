@@ -1,0 +1,13 @@
+# Сервер с общим Caddy в сети edge (см. docs/deployment.md): клиент подключается к edge под именем surveys-web,
+# на которое указывает файл сайта edge/surveys.caddy. Локально этот файл не используется.
+services:
+  web:
+    networks:
+      internal: {}
+      edge:
+        aliases: [surveys-web]
+
+networks:
+  edge:
+    name: edge
+    external: true

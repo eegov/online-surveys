@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { authMessage, logout } from '../api/auth';
 import type { Session } from '../useSession';
+import { ThemeToggle } from './ThemeToggle';
 
 interface Props {
   session: Session;
@@ -74,6 +75,7 @@ export function Layout({ session, retry, recheck, onLogout }: Props) {
             </button>
           </div>
         )}
+        <ThemeToggle />
       </header>
       <main className="content">
         <div hidden={unconfirmed} inert={unconfirmed}>
