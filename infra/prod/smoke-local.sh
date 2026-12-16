@@ -98,8 +98,8 @@ code=$(req -o /dev/null -w '%{http_code}' -b "$tmp/jar" "$base/api/auth/me")
 echo "/api/auth/me: 200"
 
 echo "пересоздание контейнеров: down без -v, up --wait"
-"${compose[@]}" down >/dev/null 2>&1
-"${compose[@]}" up -d --wait >/dev/null 2>&1
+"${compose[@]}" down >/dev/null
+"${compose[@]}" up -d --wait >/dev/null || { "${compose[@]}" ps -a; fail "up после пересоздания"; }
 wait_health
 login
 users=$("${compose[@]}" exec -T db psql -U surveys -d surveys -tAc 'select count(*) from users')

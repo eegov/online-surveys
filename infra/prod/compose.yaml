@@ -16,7 +16,8 @@ services:
       - pgdata:/var/lib/postgresql
     networks: [internal]
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "surveys", "-d", "surveys"]
+      # По TCP: при первом создании тома временный сервер initdb слушает только сокет.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "surveys", "-d", "surveys"]
       interval: 5s
       timeout: 5s
       retries: 30

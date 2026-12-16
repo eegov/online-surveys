@@ -47,7 +47,8 @@ HTTPS и домен обслуживает внешний Caddy. На серве
    docker compose --env-file ~/.surveys-local/env -f infra/prod/compose.yaml -f infra/prod/compose.local.yaml up -d --build --wait
    ```
 
-   Команда завершается, когда db, server, web и edge прошли проверки готовности.
+   Команда завершается, когда db, server и web прошли проверки готовности и запущен edge
+   (сертификат локального CA он выпускает в первые секунды, smoke-скрипт это дожидается).
    Адрес: `https://localhost:29443`. Сертификат выдан локальным CA Caddy, браузер предупредит о нём.
    `http://localhost:29173` перенаправляет на https с сохранением пути.
 
@@ -79,7 +80,8 @@ HTTPS и домен обслуживает внешний Caddy. На серве
    test -f infra/prod/.env || cp infra/prod/.env.example infra/prod/.env
    ```
 
-   В `infra/prod/.env` задать `POSTGRES_PASSWORD` (например, `openssl rand -hex 24`).
+   В `infra/prod/.env` задать `POSTGRES_PASSWORD` (например, `openssl rand -hex 24`) и закрыть файл
+   от других пользователей: `chmod 600 infra/prod/.env`.
 
 2. Запуск, всегда с `-f`: `compose.yaml` в корне репозитория предназначен для разработки.
 
@@ -98,8 +100,20 @@ HTTPS и домен обслуживает внешний Caddy. На серве
    cd /opt/edge && sudo docker compose up -d --force-recreate caddy
    ```
 
-4. Обновление: `git fetch --tags && git checkout <новый тег>` в `/opt/surveys`, затем команда из шага 2.
-   Миграции Flyway применяются при старте сервера.
+   Пересоздание нужно один раз, чтобы контейнер получил переменную `SURVEYS_DOMAIN`. Оно ненадолго прерывает
+   все сайты общего Caddy. Дальнейшие правки файла сайта применяются без перезапуска:
+   `sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`.
+
+   Клиент в сети `edge` доступен соседним контейнерам и доверяет заголовкам `X-Forwarded-*` от частных адресов,
+   поэтому в `edge` должны работать только доверенные сервисы, и имя сервиса `web` там не должно повторяться.
+
+4. Обновление: сначала дамп базы, затем `git fetch --tags && git checkout <новый тег>` в `/opt/surveys`
+   и команда из шага 2. Миграции Flyway применяются при старте сервера.
+
+   ```bash
+   sudo docker compose --env-file infra/prod/.env -f infra/prod/compose.yaml \
+     exec -T db pg_dump -U surveys -d surveys > ~/surveys-$(date +%F-%H%M).sql
+   ```
 
 ## Проверки после развёртывания
 
