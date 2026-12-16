@@ -52,7 +52,21 @@ public class AuthService {
         return password.getBytes(StandardCharsets.UTF_8).length <= BCRYPT_MAX_BYTES;
     }
 
+    /** Убираем по краям символы trim(), разделители и невидимые форматирующие символы Unicode. */
     static String normalizeLogin(String login) {
-        return login.trim().toLowerCase(Locale.ROOT);
+        int start = 0;
+        int end = login.length();
+        while (start < end && isLoginPadding(login.codePointAt(start))) {
+            start += Character.charCount(login.codePointAt(start));
+        }
+        while (end > start && isLoginPadding(login.codePointBefore(end))) {
+            end -= Character.charCount(login.codePointBefore(end));
+        }
+        return login.substring(start, end).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isLoginPadding(int codePoint) {
+        return codePoint <= ' ' || Character.isSpaceChar(codePoint)
+                || Character.getType(codePoint) == Character.FORMAT;
     }
 }

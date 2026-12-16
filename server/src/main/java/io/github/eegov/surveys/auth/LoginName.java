@@ -15,7 +15,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 @Constraint(validatedBy = {})
 @NotBlank(message = "Укажите логин")
-@Pattern(regexp = "[^\\p{Cc}]*", message = "Уберите управляющие символы из логина")
+@Pattern(regexp = "[^\\p{Cc}\\p{Cf}]*", message = "Уберите управляющие символы из логина")
 @Size(max = LoginName.MAX_LENGTH, message = "Логин должен быть не длиннее 255 символов")
 public @interface LoginName {
     /** Длина столбца users.login. */

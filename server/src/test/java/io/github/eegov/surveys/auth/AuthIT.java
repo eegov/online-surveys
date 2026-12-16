@@ -117,6 +117,28 @@ class AuthIT {
         assertThat(jdbcTemplate.queryForObject("select count(*) from users", Integer.class)).isOne();
     }
 
+    @Test
+    void invisibleLoginCharactersCannotCreateBlankOrDuplicateAccounts() throws Exception {
+        Browser browser = new Browser();
+        browser.fetchCsrfToken();
+        for (String endpoint : List.of("/api/auth/register", "/api/auth/login")) {
+            for (String blank : List.of("\u00a0\u00a0", "\u2007", "\u3000", "\u200b", " \u00a0\u200b ")) {
+                assertError(browser.post(endpoint, credentials(blank, PASSWORD)),
+                        HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Укажите логин");
+            }
+            assertError(browser.post(endpoint, credentials("Ав\u200bтор", PASSWORD)),
+                    HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Уберите управляющие символы из логина");
+        }
+
+        assertThat(browser.post("/api/auth/register", credentials("Автор-7", PASSWORD)).statusCode())
+                .isEqualTo(HTTP_CREATED);
+        assertError(browser.post("/api/auth/register", credentials("АВТОР-7\u00a0", PASSWORD)),
+                HTTP_CONFLICT, "LOGIN_TAKEN", "Этот логин уже занят");
+        assertThat(browser.post("/api/auth/login", credentials("\u200bАвтор-7\u2007", PASSWORD)).statusCode())
+                .isEqualTo(HTTP_OK);
+        assertThat(read(browser.get("/api/auth/me"), UserResponse.class).login()).isEqualTo("автор-7");
+        assertThat(jdbcTemplate.queryForObject("select count(*) from users", Integer.class)).isOne();
+    }
 
     @Test
     void sameLoginInAnotherCaseCannotRegisterTwice() throws Exception {
