@@ -4,7 +4,8 @@
   "description": "Repository tooling: one-command dev start, commit message checks (commitlint) and git hooks (husky)",
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "verify": "npm run verify:server && npm run verify:client",
+    "verify": "npm run verify:scripts && npm run verify:server && npm run verify:client",
+    "verify:scripts": "node scripts/verify.mjs scripts",
     "verify:server": "node scripts/verify.mjs server",
     "verify:client": "node scripts/verify.mjs client",
     "prepare": "husky",
