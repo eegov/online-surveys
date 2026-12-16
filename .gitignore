@@ -23,3 +23,5 @@ metrics.md
 .vscode/*
 !.vscode/extensions.json
 .DS_Store
+
+e2e-results/
