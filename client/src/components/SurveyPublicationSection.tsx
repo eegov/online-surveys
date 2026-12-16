@@ -301,6 +301,17 @@ function usePublicationGuard() {
   return { lock, noteStatus, markUnconfirmed };
 }
 
+function useRefreshOnReturn(ready: boolean, refresh: () => void) {
+  useEffect(() => {
+    if (!ready) return;
+    function onReturn() {
+      if (document.visibilityState === 'visible') refresh();
+    }
+    document.addEventListener('visibilitychange', onReturn);
+    return () => document.removeEventListener('visibilitychange', onReturn);
+  }, [ready, refresh]);
+}
+
 function usePublication(props: SurveyPublicationSectionProps) {
   const {
     surveyId,
@@ -347,11 +358,12 @@ function usePublication(props: SurveyPublicationSectionProps) {
     );
   }, [current.status, lock, onGuardChange]);
 
-  function refresh() {
+  const refresh = useCallback(() => {
     if (busyRef.current || disabled) return;
     setState({ surveyId, status: 'loading' });
     setReloadCount((count) => count + 1);
-  }
+  }, [disabled, surveyId]);
+  useRefreshOnReturn(current.status === 'ready', refresh);
 
   function trigger(action: PublicationAction) {
     if (busyRef.current || disabled || lock.unconfirmed || current.status !== 'ready') return;
@@ -443,6 +455,10 @@ function hintFor(
   return primaryActionConfig[publication.status].hint;
 }
 
+function needsRefresh(unconfirmed: boolean, error: string) {
+  return unconfirmed || Boolean(error);
+}
+
 function PublicationControls({
   ready,
   disabled,
@@ -486,9 +502,11 @@ function PublicationControls({
         >
           {busy ? primary.pending : primary.label}
         </button>
-        <button type="button" className={styles.secondary} disabled={locked} onClick={refresh}>
-          Обновить состояние
-        </button>
+        {needsRefresh(unconfirmed, ready.error) && (
+          <button type="button" className={styles.secondary} disabled={locked} onClick={refresh}>
+            Обновить состояние
+          </button>
+        )}
       </div>
       <PublicationFeedback error={ready.error} notice={ready.notice} />
     </>

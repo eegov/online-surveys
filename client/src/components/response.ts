@@ -32,6 +32,9 @@ export interface DraftAnswer {
   text: string;
 }
 
+// HTML maxLength и Java String.length считают единицы UTF-16.
+export const answerLimit = 4000;
+
 export const emptyAnswer: DraftAnswer = { optionIds: [], other: false, text: '' };
 
 export function readAnswer(question: ResponseQuestion, draft: DraftAnswer) {

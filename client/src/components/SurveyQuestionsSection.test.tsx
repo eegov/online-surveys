@@ -1047,3 +1047,161 @@ describe('регрессии reviewer-d15-006: сохранность остат
     expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   });
 });
+
+const readQuestions = 'GET ' + surveyUrl;
+const beforeWrite = [readQuestions, 'GET ' + csrfUrl, readQuestions];
+
+function sequence(calls: Parameters<typeof fetch>[]) {
+  return calls.map(([url, init]) => (init?.method ?? 'GET') + ' ' + String(url));
+}
+
+function changeField(name: string, value: string) {
+  fireEvent.change(questionGroup(1).getByRole('textbox', { name }), { target: { value } });
+}
+
+function moveSecondOption() {
+  fireEvent.click(questionGroup(1).getByRole('button', { name: 'Переместить вариант 2 вверх' }));
+}
+
+it('сохраняет переход TEXT в множественный выбор и открывает поля и варианты в заданном порядке', async () => {
+  const original = { id: 10, type: 'TEXT', text: 'Комментарий', options: [] };
+  let stored: unknown = original;
+  const read = async () => jsonResponse([stored, initialQ11]);
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementationOnce(read)
+    .mockImplementationOnce(async () => csrfResponse())
+    .mockImplementationOnce(read)
+    .mockImplementationOnce(async (_, init) => {
+      const body = JSON.parse(String(init?.body)) as { options: string[] };
+      stored = {
+        ...body,
+        id: original.id,
+        options: body.options.map((text, i) => ({ id: 200 + i, text })),
+      };
+      return jsonResponse(stored);
+    })
+    .mockImplementation(read);
+
+  const editor = render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+  expect(await screen.findByDisplayValue('Комментарий')).toBeVisible();
+  fireEvent.change(questionGroup(1).getByRole('combobox'), {
+    target: { value: 'MULTIPLE_CHOICE' },
+  });
+  changeField('Текст вопроса', 'Выберите дни');
+  changeField('Вариант 1', 'Среда');
+  changeField('Вариант 2', 'Вторник');
+  moveSecondOption();
+  fireEvent.click(questionGroup(1).getByRole('checkbox', { name: /Другое/ }));
+  fireEvent.click(questionGroup(1).getByRole('checkbox', { name: 'Обязательный вопрос' }));
+  save();
+  expect(await screen.findByText('Вопросы сохранены.')).toBeVisible();
+  expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toEqual({
+    type: 'MULTIPLE_CHOICE',
+    text: 'Выберите дни',
+    required: true,
+    allowOther: true,
+    options: ['Вторник', 'Среда'],
+  });
+  editor.unmount();
+
+  render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+  expect(await screen.findByDisplayValue('Выберите дни')).toBeVisible();
+  const first = questionGroup(1);
+  expect(first.getByRole('combobox')).toHaveValue('MULTIPLE_CHOICE');
+  expect(first.getByRole('textbox', { name: 'Текст вопроса' })).toHaveValue('Выберите дни');
+  expect(first.getByRole('checkbox', { name: /Другое/ })).toBeChecked();
+  expect(first.getByRole('checkbox', { name: 'Обязательный вопрос' })).toBeChecked();
+  expect(first.getByRole('textbox', { name: 'Вариант 1' })).toHaveValue('Вторник');
+  expect(first.getByRole('textbox', { name: 'Вариант 2' })).toHaveValue('Среда');
+  expect(questionGroup(2).getByRole('textbox', { name: 'Текст вопроса' })).toHaveValue(
+    initialQ11.text,
+  );
+  expect(sequence(request.mock.calls)).toEqual([
+    ...beforeWrite,
+    'PATCH ' + surveyUrl + '/10',
+    readQuestions,
+  ]);
+});
+
+function loseOptionResponse(operation: 'PATCH' | 'PUT', failRead = false) {
+  const stored = structuredClone(initialQ10);
+  let writes = 0;
+  const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init = {}) => {
+    if (input === csrfUrl) return csrfResponse();
+    if (input === surveyUrl && (init.method ?? 'GET') === 'GET') {
+      if (failRead && writes) return new Response(null, { status: 503 });
+      return jsonResponse([stored]);
+    }
+    if (init.method !== operation) throw new Error('Неожиданный запрос');
+    const body = JSON.parse(String(init.body)) as { text: string; ids: number[] };
+    if (operation === 'PATCH') {
+      stored.options[0].text = body.text;
+    } else {
+      stored.options = body.ids.map((id) => {
+        const option = stored.options.find((item) => item.id === id);
+        if (!option) throw new Error('Неизвестный вариант');
+        return option;
+      });
+    }
+    writes++;
+    throw new TypeError('Соединение прервано после записи');
+  });
+  return { request, stored, writes: () => writes };
+}
+
+it.each(['PATCH', 'PUT'] as const)(
+  'после потери ответа %s варианта сверяет сохранённое через GET и не повторяет запись',
+  async (operation) => {
+    const server = loseOptionResponse(operation);
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    await screen.findByDisplayValue('Первый вопрос');
+    const rename = operation === 'PATCH';
+    if (rename) changeField('Вариант 1', 'Конечно');
+    else moveSecondOption();
+    save();
+    expect(await screen.findByText('Вопросы сохранены.')).toBeVisible();
+    const expected = rename
+      ? [{ id: 100, text: 'Конечно' }, initialQ10.options[1]]
+      : [...initialQ10.options].reverse();
+    expect(server.stored.options).toEqual(expected);
+    for (const [i, option] of expected.entries()) {
+      expect(questionGroup(1).getByRole('textbox', { name: 'Вариант ' + (i + 1) })).toHaveValue(
+        option.text,
+      );
+    }
+    save();
+    expect(await screen.findByText('Изменений нет.')).toBeVisible();
+    expect(server.writes()).toBe(1);
+    expect(JSON.parse(String(server.request.mock.calls[3][1]?.body))).toEqual(
+      rename ? { text: 'Конечно' } : { ids: [101, 100] },
+    );
+    expect(sequence(server.request.mock.calls)).toEqual([
+      ...beforeWrite,
+      operation + ' ' + surveyUrl + '/10/options/' + (rename ? '100' : 'order'),
+      readQuestions,
+    ]);
+  },
+);
+
+it('при отказе контрольного GET после PATCH сохраняет ввод и не отправляет оставшуюся перестановку', async () => {
+  const server = loseOptionResponse('PATCH', true);
+  render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+  await screen.findByDisplayValue('Первый вопрос');
+  changeField('Вариант 1', 'Конечно');
+  moveSecondOption();
+  save();
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'не удалось проверить актуальное состояние',
+  );
+  expect(screen.getByRole('button', { name: 'Сохранить вопросы' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Загрузить с сервера' })).toBeVisible();
+  expect(questionGroup(1).getByRole('textbox', { name: 'Вариант 2' })).toHaveValue('Конечно');
+  expect(server.stored.options).toEqual([{ id: 100, text: 'Конечно' }, initialQ10.options[1]]);
+  expect(server.writes()).toBe(1);
+  expect(sequence(server.request.mock.calls)).toEqual([
+    ...beforeWrite,
+    'PATCH ' + surveyUrl + '/10/options/100',
+    readQuestions,
+  ]);
+});

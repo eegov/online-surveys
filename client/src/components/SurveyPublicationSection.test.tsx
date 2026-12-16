@@ -475,7 +475,7 @@ describe('регрессии reviewer-d15-007: запрет записи не с
     );
     const before = onGuardChange.mock.calls.length;
 
-    fireEvent.click(screen.getByRole('button', { name: 'Обновить состояние' }));
+    fireEvent(document, new Event('visibilitychange'));
     await waitFor(() => expect(screen.queryByText('Опубликован')).not.toBeInTheDocument());
     await new Promise((resolve) => setTimeout(resolve, 20));
     const during = onGuardChange.mock.calls.slice(before).map(([guard]) => guard.published);
@@ -496,7 +496,8 @@ describe('регрессии reviewer-d15-007: запрет записи не с
       <SurveyPublicationSection surveyId="42" onExpired={vi.fn()} onAccessLost={onAccessLost} />,
     );
     if (refreshes) {
-      fireEvent.click(await screen.findByRole('button', { name: 'Обновить состояние' }));
+      await screen.findByText('Опубликован');
+      fireEvent(document, new Event('visibilitychange'));
     }
     expect(await screen.findByRole('alert')).toHaveTextContent('Опрос не найден');
     expect(onAccessLost).toHaveBeenCalledTimes(1);
