@@ -262,6 +262,33 @@ class SurveyDraftControllerIT {
     }
 
     @Test
+    void limitCanBeSetPreservedAndExplicitlyCleared() throws Exception {
+        Browser alice = registeredAndLoggedIn(ALICE);
+        String body = """
+                {"title":"Опрос","accessMode":"AUTHENTICATED","attemptLimit":2}
+                """;
+        SurveyDraft draft = read(alice.post("/api/surveys", body), SurveyDraft.class);
+        assertThat(draft.attemptLimit()).isEqualTo(2);
+        String url = "/api/surveys/" + draft.id();
+        assertThat(read(alice.patch(url, draftBody("Новое", null)), SurveyDraft.class).attemptLimit()).isEqualTo(2);
+        for (String invalid : List.of("0", "-1", "1.5", "2147483648", "\"2\"", "false")) {
+            assertThat(alice.patch(url, body.replace(":2", ":" + invalid)).statusCode()).isEqualTo(HTTP_BAD_REQUEST);
+        }
+        assertError(alice.patch(url, body.replace(":2", ":0")), HTTP_BAD_REQUEST, "VALIDATION_ERROR",
+                "Лимит должен быть положительным");
+        assertThat(read(alice.get(url), SurveyDraft.class).attemptLimit()).isEqualTo(2);
+        for (int limit : List.of(1, Integer.MAX_VALUE)) {
+            String patch = "{\"title\":\"Лимит\",\"attemptLimit\":" + limit + "}";
+            assertThat(read(alice.patch(url, patch), SurveyDraft.class).attemptLimit()).isEqualTo(limit);
+            assertThat(surveys.findById(draft.id()).orElseThrow().getAttemptLimit()).isEqualTo(limit);
+        }
+        assertThat(alice.patch(url, "{\"title\":\"Снято\",\"attemptLimit\":null}").statusCode()).isEqualTo(HTTP_OK);
+        SurveyDraft saved = read(alice.get(url), SurveyDraft.class);
+        assertThat(saved.attemptLimit()).isNull();
+        assertThat(saved.accessMode()).isEqualTo(AccessMode.AUTHENTICATED);
+    }
+
+    @Test
     void accessModeSurvivesLegacyPatchAndRejectsUnknownValues() throws Exception {
         Browser alice = registeredAndLoggedIn(ALICE);
         String restricted = """
@@ -295,12 +322,22 @@ class SurveyDraftControllerIT {
             assertThat(patched.statusCode()).isEqualTo(HTTP_OK);
             SurveyDraft updated = read(patched, SurveyDraft.class);
             assertThat(updated).isEqualTo(new SurveyDraft(id, "Изменено", "Новое", read.createdAt(),
-                    read.accessMode()));
+                    read.accessMode(), read.attemptLimit()));
+            assertThat(read.attemptLimit()).isEqualTo(2);
             assertThat(read.accessMode()).isEqualTo(AccessMode.AUTHENTICATED);
             String url = "/api/surveys/" + id;
             assertThat(alice.patch(url, """
                     {"title":"Изменено","description":"Новое","accessMode":"AUTHENTICATED"}
                     """).statusCode()).isEqualTo(HTTP_OK);
+            assertThat(alice.patch(url, """
+                    {"title":"Изменено","description":"Новое","attemptLimit":2}
+                    """).statusCode()).isEqualTo(HTTP_OK);
+            for (String value : List.of("3", "null")) {
+                assertError(alice.patch(url, """
+                        {"title":"Не сохранять","attemptLimit":%s}
+                        """.formatted(value)), HTTP_CONFLICT, "SURVEY_SETTINGS_LOCKED",
+                        "Настройки доступа можно менять только у черновика");
+            }
             assertError(alice.patch(url, """
                     {"title":"Не сохранять","accessMode":"OPEN"}
                     """), HTTP_CONFLICT, "SURVEY_SETTINGS_LOCKED",

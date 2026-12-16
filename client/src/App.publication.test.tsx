@@ -10,6 +10,9 @@ const publish = 'Опубликовать опрос';
 const refresh = 'Обновить состояние';
 const title = () => screen.getByLabelText('Название опроса');
 function expectSettingsLocked() {
+  for (const name of ['Один раз', 'N раз', 'Без ограничения']) {
+    expect(screen.getByRole('radio', { name })).toBeDisabled();
+  }
   expect(screen.getByRole('radio', { name: 'Открытый' })).toBeDisabled();
   expect(screen.getByRole('radio', { name: 'Только для авторизованных' })).toBeDisabled();
 }
@@ -60,7 +63,7 @@ async function setup(
     if (path === '/api/auth/me') return Response.json({ id: 1, email: 'one@example.org' });
     if (path === '/api/auth/csrf') return new Response(null, { status: 204 });
     if (path === '/api/surveys/42')
-      return Response.json({ id: 42, title: 'Тема', description: null });
+      return Response.json({ id: 42, title: 'Тема', description: null, attemptLimit: 2 });
     if (path === '/api/surveys/42/questions') return loaded;
     if (path === '/api/surveys/42/publication') return status();
     return actions();
@@ -80,6 +83,12 @@ async function setup(
 it('блокирует публикацию при смене режима и не отправляет его после публикации в другой вкладке', async () => {
   const { status } = await setup();
   const restricted = screen.getByRole('radio', { name: 'Только для авторизованных' });
+  expect(screen.getByLabelText('Число прохождений')).toHaveValue('2');
+  fireEvent.click(screen.getByRole('radio', { name: 'Без ограничения' }));
+  expect(button(publish)).toBeDisabled();
+  fireEvent.click(screen.getByRole('radio', { name: 'N раз' }));
+  fireEvent.change(screen.getByLabelText('Число прохождений'), { target: { value: '2' } });
+  expect(button(publish)).toBeEnabled();
   fireEvent.click(restricted);
   expect(restricted).toBeChecked();
   expect(button(publish)).toBeDisabled();
@@ -88,6 +97,8 @@ it('блокирует публикацию при смене режима и н
   await screen.findByRole('button', { name: 'Закрыть приём ответов' });
   expectSettingsLocked();
   expect(restricted).not.toBeChecked();
+  expect(screen.getByLabelText('Число прохождений')).toHaveValue('2');
+  expect(screen.getByLabelText('Число прохождений')).toBeDisabled();
   fireEvent.change(title(), { target: { value: 'Смена' } });
   fireEvent.click(button('Сохранить изменения'));
   await screen.findByRole('heading', { name: 'Мои опросы' });

@@ -154,7 +154,36 @@ describe('создание черновика', () => {
   });
 });
 
-describe('изменение', () => {
+describe('настройки прохождения', () => {
+  it('показывает N, блокирует ошибочный ввод и явно снимает ограничение', async () => {
+    const request = signedIn()
+      .mockResolvedValueOnce(Response.json({ ...draft, attemptLimit: 2 }))
+      .mockImplementationOnce(token)
+      .mockResolvedValueOnce(Response.json(author))
+      .mockResolvedValueOnce(Response.json({ ...draft, attemptLimit: null }));
+    open(edit);
+    await expectEditableDraft();
+    const count = await screen.findByLabelText('Число прохождений');
+    expect(count).toHaveValue('2');
+    change(count, '0');
+    click('Сохранить изменения');
+    expect(count).toBeInvalid();
+    expect(request).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('radio', { name: 'Без ограничения' }));
+    click('Сохранить изменения');
+    await screen.findByRole('heading', { name: 'Мои опросы' });
+    expect(request).toHaveBeenLastCalledWith(
+      url,
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: draft.title,
+          description: draft.description,
+          attemptLimit: null,
+        }),
+      }),
+    );
+  });
   it('показывает сохранённый режим и отправляет смену доступа', async () => {
     const request = signedIn()
       .mockResolvedValueOnce(Response.json({ ...draft, accessMode: 'AUTHENTICATED' }))
@@ -179,7 +208,8 @@ describe('изменение', () => {
       }),
     );
   });
-
+});
+describe('изменение', () => {
   it('по прямому адресу читает черновик, очищает описание и сохраняет оба поля', async () => {
     const fields = { title: 'Новый опрос', description: null };
     const request = signedIn()
@@ -383,6 +413,7 @@ describe('ошибки редактора', () => {
     { ...draft, id: '2' },
     { ...draft, description: 12 },
     { ...draft, accessMode: 'UNKNOWN' },
+    { ...draft, attemptLimit: 0 },
     { ...draft, id: Number.MAX_SAFE_INTEGER + 1 },
     { ...draft, title: ' ' },
   ])('не показывает ошибочные данные черновика #%#', async (data) => {

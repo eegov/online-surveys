@@ -2,7 +2,12 @@ import type { AccessMode } from '../components/AccessModeField';
 import { csrfToken, currentUser, SessionExpiredError } from './auth';
 import { exactId, isLongId } from './longId';
 
-export type DraftFields = { title: string; description: string | null; accessMode?: AccessMode };
+export type DraftFields = {
+  title: string;
+  description: string | null;
+  accessMode?: AccessMode;
+  attemptLimit?: number | null;
+};
 export type Draft = DraftFields & { id: string };
 
 const base = '/api/surveys';
@@ -27,6 +32,13 @@ function checkStatus(response: Response, expected: number) {
   throw new Error('Неожиданный ответ сервера');
 }
 
+function readLimit(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 2_147_483_647)
+    return value;
+  throw new Error('Некорректный лимит прохождений');
+}
+
 function readAccessMode(value: unknown): AccessMode | undefined {
   if (value === undefined || value === 'OPEN' || value === 'AUTHENTICATED') return value;
   throw new Error('Некорректный режим доступа');
@@ -49,6 +61,7 @@ async function readDraft(response: Response, expectedId?: string): Promise<Draft
     title: data.title,
     description: data.description,
     accessMode: readAccessMode(data.accessMode),
+    attemptLimit: readLimit(data.attemptLimit),
   };
 }
 
@@ -112,6 +125,8 @@ export async function saveDraft(
   const saved = await readDraft(response, id);
   if (fields.accessMode && (saved.accessMode ?? 'OPEN') !== fields.accessMode)
     throw new DraftError('Сервер не подтвердил режим доступа. Проверьте настройки опроса.');
+  if (fields.attemptLimit !== undefined && saved.attemptLimit !== fields.attemptLimit)
+    throw new DraftError('Сервер не подтвердил лимит прохождений. Проверьте настройки опроса.');
   return saved;
 }
 

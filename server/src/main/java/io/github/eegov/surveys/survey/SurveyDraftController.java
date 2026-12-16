@@ -35,7 +35,7 @@ public class SurveyDraftController {
     public SurveyDraft create(@AuthenticationPrincipal AuthUser user, @RequestHeader HttpHeaders headers,
             @RequestBody SurveyDraftRequest request) {
         return draftService.create(verifiedAuthor(user, headers), request.title(), request.description(),
-                request.requestedMode());
+                request.requestedMode(), request.limitChange());
     }
 
     @GetMapping("/{id}")
@@ -47,7 +47,7 @@ public class SurveyDraftController {
     public SurveyDraft update(@AuthenticationPrincipal AuthUser user, @PathVariable Long id,
             @RequestHeader HttpHeaders headers, @RequestBody SurveyDraftRequest request) {
         return draftService.update(verifiedAuthor(user, headers), id, request.title(), request.description(),
-                request.requestedMode());
+                request.requestedMode(), request.limitChange());
     }
 
     @DeleteMapping("/{id}")
