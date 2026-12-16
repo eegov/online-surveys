@@ -75,7 +75,7 @@ async function setup(
       </MemoryRouter>,
     );
   });
-  if (initial.ok) await screen.findByRole('button', { name: refresh });
+  if (initial.ok) await screen.findByText('Статус:');
   else await screen.findByRole('alert');
   return { actions, status };
 }
@@ -93,7 +93,7 @@ it('блокирует публикацию при смене режима и н
   expect(restricted).toBeChecked();
   expect(button(publish)).toBeDisabled();
   status.mockResolvedValueOnce(Response.json(live));
-  fireEvent.click(button(refresh));
+  fireEvent(document, new Event('visibilitychange'));
   await screen.findByRole('button', { name: 'Закрыть приём ответов' });
   expectSettingsLocked();
   expect(restricted).not.toBeChecked();
@@ -128,7 +128,7 @@ it('блокирует публикацию при вводе и правки в
   await screen.findByRole('button', { name: 'Открыть приём снова' });
   metadataOnly();
   status.mockResolvedValueOnce(Response.json(closed));
-  fireEvent.click(button(refresh));
+  fireEvent(document, new Event('visibilitychange'));
   expect(button('Сохранить вопросы')).toBeDisabled();
   await screen.findByRole('button', { name: 'Открыть приём снова' });
   metadataOnly();

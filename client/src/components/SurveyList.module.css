@@ -29,6 +29,17 @@
   cursor: pointer;
 }
 
+@media (forced-colors: none) {
+  .toolbar select {
+    appearance: none;
+    padding-right: 2.5rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23242d39' stroke-width='1.8'/%3E%3C/svg%3E");
+    background-position: right 0.75rem center;
+    background-repeat: no-repeat;
+    background-size: 1rem;
+  }
+}
+
 .toolbar select:hover {
   border-color: #0969da;
 }
