@@ -9,6 +9,12 @@ test('цвет страницы следует за системой до руч
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/');
   await expect(root).toHaveCSS('background-color', dark);
+  // Цвет фона задаётся до запуска React. Дожидаемся первого кадра с переключателем,
+  // чтобы Chromium успел зарегистрировать исходное состояние медиазапроса.
+  await expect(page.getByRole('button', { name: 'Включить светлую тему' })).toBeVisible();
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(root).toHaveCSS('background-color', light);
   await page.getByRole('button', { name: 'Включить тёмную тему' }).press('Enter');
