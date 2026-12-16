@@ -91,6 +91,9 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
 
+      - name: Agent guard / regression tests
+        run: node --test .claude/hooks/guard.test.js
+
       # Модульные (surefire) и интеграционные (failsafe + Testcontainers) тесты, покрытие JaCoCo.
       - name: Server / unit and integration tests
         if: hashFiles('server/pom.xml') != ''
