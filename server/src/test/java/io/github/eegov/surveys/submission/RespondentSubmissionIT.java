@@ -159,18 +159,17 @@ class RespondentSubmissionIT {
     }
 
     @Test
-    void ownerTestAttemptIsMarkedRetriedWithoutDuplicateAndKeptApartFromRegularOnes() throws Exception {
+    void ownerTestAttemptIsMarkedRetriedWithoutDuplicateAndOwnPublicPassIsTestToo() throws Exception {
         String key = owner.open(accounts, TEST);
         assertThat(owner.submit(accounts, TEST, key, YES, "").statusCode()).isEqualTo(HttpStatus.OK.value());
         assertThat(owner.submit(accounts, TEST, key, YES, "").statusCode()).isEqualTo(HttpStatus.OK.value());
         jdbc.update("update survey set status = 'CLOSED' where id = ?", accounts);
         assertThat(owner.submit(accounts, TEST, key, YES, "").statusCode()).isEqualTo(HttpStatus.OK.value());
         assertThat(owner.submit(accounts, TEST, key, NO, "").statusCode()).isEqualTo(HttpStatus.CONFLICT.value());
-        assertThat(owner.submit(accounts, PUBLIC, key, YES, "").statusCode()).isEqualTo(HttpStatus.FORBIDDEN.value());
+        // По своей ссылке автор тот же тестовый респондент: повтор принятой формы подтверждается без новой записи.
+        assertThat(owner.submit(accounts, PUBLIC, key, YES, "").statusCode()).isEqualTo(HttpStatus.OK.value());
         jdbc.update("update survey set status = 'PUBLISHED' where id = ?", accounts);
         assertThat(owner.pass(accounts, PUBLIC, NO).statusCode()).isEqualTo(HttpStatus.OK.value());
-        String regular = owner.open(accounts, PUBLIC);
-        assertThat(owner.submit(accounts, TEST, regular, YES, "").statusCode()).isEqualTo(HttpStatus.FORBIDDEN.value());
 
         Browser stranger = new Browser();
         stranger.signIn("stranger@example.com", true);
@@ -180,9 +179,9 @@ class RespondentSubmissionIT {
 
         assertThat(rows(accounts)).extracting(row -> List.of(row.get("respondent_key"), row.get("user_id"),
                 row.get("is_test"))).containsExactly(List.of("test:" + ownerId, ownerId, true),
-                List.of("user:" + ownerId, ownerId, false));
+                List.of("test:" + ownerId, ownerId, true));
         assertThat(jdbc.queryForObject("select count(*) from answer a join submission s on s.id = a.submission_id"
-                + " where s.is_test", Integer.class)).isOne();
+                + " where not s.is_test", Integer.class)).isZero();
     }
 
     @Test
@@ -262,11 +261,11 @@ class RespondentSubmissionIT {
             assertThat(owner.pass(limited, TEST, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
         }
         assertThat(owner.pass(limited, PUBLIC, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
-        assertLimit(owner.post(BASE + limited, ""));
+        assertThat(owner.pass(limited, PUBLIC, NO).statusCode()).isEqualTo(HttpStatus.OK.value());
         assertThat(owner.pass(limited, TEST, NO).statusCode()).isEqualTo(HttpStatus.OK.value());
 
-        assertThat(rows(limited)).extracting(row -> row.get("is_test"))
-                .containsExactly(true, true, true, false, true);
+        assertThat(rows(limited)).extracting(row -> row.get("is_test")).containsOnly(true)
+                .hasSize(TEST_PASSES + 1 + 1 + 1);
     }
 
     @Test
