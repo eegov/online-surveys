@@ -18,9 +18,19 @@ type QuestionResult = { id: number | string; text: string } & (
   ChoiceResult | { type: 'TEXT'; answers: readonly string[] }
 );
 
+/** Показатели охвата без тестовых прохождений. Без прохождений среднее и доля повторных равны null. */
+export interface SurveyReach {
+  uniqueRespondents: number;
+  averagePerRespondent: number | null;
+  repeatPercentage: number | null;
+  // В открытом режиме респондент определяется меткой браузера, поэтому число респондентов оценивается сверху.
+  respondentsEstimated: boolean;
+}
+
 export interface SurveyResultsData {
   title: string;
   completedCount: number;
+  reach: SurveyReach;
   questions: readonly QuestionResult[];
 }
 
@@ -36,6 +46,10 @@ const plurals = new Intl.PluralRules('ru-RU');
 function quantity(value: number, one: string, few: string, many: string) {
   const form = plurals.select(value);
   return number.format(value) + ' ' + (form === 'one' ? one : form === 'few' ? few : many);
+}
+
+function decimal(value: number | null) {
+  return value === null ? '—' : number.format(value);
 }
 
 function TextAnswers({ answers }: { answers: readonly string[] }) {
@@ -91,6 +105,33 @@ function Distribution({ result }: { result: ChoiceResult }) {
   );
 }
 
+function Reach({ completed, reach }: { completed: number; reach: SurveyReach }) {
+  return (
+    <section className={styles.reach} aria-label="Показатели охвата">
+      <p>
+        Завершённых прохождений: <strong>{number.format(completed)}</strong>
+      </p>
+      <p>
+        Уникальных респондентов: <strong>{number.format(reach.uniqueRespondents)}</strong>
+      </p>
+      <p>
+        Среднее число прохождений на одного респондента:{' '}
+        <strong>{decimal(reach.averagePerRespondent)}</strong>
+      </p>
+      <p>
+        Доля повторных прохождений: <strong>{decimal(reach.repeatPercentage)}&nbsp;%</strong>
+      </p>
+      {reach.respondentsEstimated && (
+        <p className={styles.basis}>
+          Опрос открытый: респондент определяется по метке браузера, поэтому после очистки cookie
+          или прохождения из другого браузера один человек учитывается несколько раз. Число
+          респондентов показано как оценка сверху.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function Results({ data }: { data: SurveyResultsData }) {
   return (
     <>
@@ -99,7 +140,7 @@ function Results({ data }: { data: SurveyResultsData }) {
         <p role="status">Этот опрос пока никто не прошёл.</p>
       ) : (
         <>
-          <p>{quantity(data.completedCount, 'прохождение', 'прохождения', 'прохождений')}</p>
+          <Reach completed={data.completedCount} reach={data.reach} />
           {data.questions.map((result, index) => (
             <section key={result.id} className={styles.question}>
               <h2>

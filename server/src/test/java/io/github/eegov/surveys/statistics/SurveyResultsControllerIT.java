@@ -90,7 +90,10 @@ class SurveyResultsControllerIT {
                 value -> assertThat(value).startsWith("application/json"));
         assertThat(jsonMapper.readTree(response.body())).isEqualTo(jsonMapper.readTree("""
                 {
-                  "title":"Обед", "completedCount":2, "questions":[
+                  "title":"Обед", "completedCount":2,
+                  "reach":{"uniqueRespondents":2, "averagePerRespondent":1.00, "repeatPercentage":0.00,
+                           "respondentsEstimated":true},
+                  "questions":[
                     {"id":3, "text":"Напиток", "type":"SINGLE_CHOICE", "percentageBase":"SUBMISSIONS",
                      "distribution":[
                        {"text":"Чай", "count":1, "percentage":50.00, "kind":"OPTION", "optionId":4},
@@ -105,6 +108,7 @@ class SurveyResultsControllerIT {
                   ]
                 }
                 """));
+        assertThat(response.body()).doesNotContain("first", "second", "\"test\"");
     }
 
     @Test

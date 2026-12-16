@@ -84,6 +84,7 @@ class SurveyStatisticsServiceIT {
     void testSubmissionsDoNotAffectCountsOrText() {
         SurveyResults results = service.get(OWNER, SURVEY).orElseThrow();
         assertThat(results.completedCount()).isZero();
+        assertThat(results.reach()).isEqualTo(new SurveyResults.Reach(0, null, null, true));
         ChoiceResult single = (ChoiceResult) results.questions().getFirst();
         assertThat(single.distribution()).containsExactly(
                 row(RowKind.OPTION, TEA, "Чай", 0, "0.00"),
@@ -108,6 +109,10 @@ class SurveyStatisticsServiceIT {
         SurveyResults results = service.get(OWNER, SURVEY).orElseThrow();
         assertThat(results.title()).isEqualTo("Ужин");
         assertThat(results.completedCount()).isEqualTo(COMPLETED);
+        assertThat(results.reach()).isEqualTo(
+                new SurveyResults.Reach(2, new BigDecimal("1.50"), new BigDecimal("33.33"), true));
+        jdbc.update("update survey set access_mode = 'AUTHENTICATED' where id = 10");
+        assertThat(service.get(OWNER, SURVEY).orElseThrow().reach().respondentsEstimated()).isFalse();
         assertThat(results.questions()).extracting(SurveyResults.QuestionResult::text)
                 .containsExactly("Напиток", "Блюда", "Комментарий");
         ChoiceResult single = (ChoiceResult) results.questions().getFirst();

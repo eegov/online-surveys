@@ -330,7 +330,17 @@ it('из списка открывает результаты и возвращ�
       ),
     )
     .mockResolvedValueOnce(
-      Response.json({ title: survey.title, completedCount: 12, questions: [] }),
+      Response.json({
+        title: survey.title,
+        completedCount: 12,
+        reach: {
+          uniqueRespondents: 8,
+          averagePerRespondent: 1.5,
+          repeatPercentage: 33.33,
+          respondentsEstimated: true,
+        },
+        questions: [],
+      }),
     )
     .mockResolvedValueOnce(exact())
     .mockResolvedValueOnce(

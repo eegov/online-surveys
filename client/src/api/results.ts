@@ -47,11 +47,40 @@ function validQuestion(question: Question) {
   return question.type === 'TEXT' ? strings(question.answers) : validChoice(question);
 }
 
+type Reach = SurveyResultsData['reach'];
+
+// Среднее не меньше 1 и не больше числа прохождений, доля повторных от 0 до 100: сервер округляет её до 100.00.
+function validAverages(
+  { averagePerRespondent: average, repeatPercentage: repeats }: Reach,
+  completed: number,
+) {
+  return (
+    typeof average === 'number' &&
+    average >= 1 &&
+    average <= completed &&
+    typeof repeats === 'number' &&
+    repeats >= 0 &&
+    repeats <= 100
+  );
+}
+
+function validReach(completed: number, reach: Reach) {
+  if (typeof reach?.respondentsEstimated !== 'boolean' || !count(reach.uniqueRespondents))
+    return false;
+  const respondents = reach.uniqueRespondents;
+  if (completed === 0)
+    return (
+      respondents === 0 && reach.averagePerRespondent === null && reach.repeatPercentage === null
+    );
+  return respondents >= 1 && respondents <= completed && validAverages(reach, completed);
+}
+
 function readResults(data: SurveyResultsData): SurveyResultsData {
   if (
     typeof data?.title !== 'string' ||
     !data.title.trim() ||
     !count(data.completedCount) ||
+    !validReach(data.completedCount, data.reach) ||
     !Array.isArray(data.questions) ||
     !data.questions.every(validQuestion) ||
     new Set(data.questions.map((q) => String(q.id))).size !== data.questions.length
