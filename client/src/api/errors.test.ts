@@ -4,12 +4,16 @@ import { apiErrorMessage, responseError } from './errors';
 describe('ответы API об ошибках', () => {
   it.each([
     [400, 'VALIDATION_ERROR', 'Проверьте введённые данные.'],
+    [400, 'VALIDATION_ERROR', 'Уберите управляющие символы из логина'],
+    [400, 'VALIDATION_ERROR', 'Укажите логин; Укажите пароль'],
+    [400, 'VALIDATION_ERROR', 'Логин должен быть не длиннее 255 символов'],
+    [400, 'VALIDATION_ERROR', 'Укажите логин'],
     [401, 'UNAUTHORIZED', 'Требуется вход в систему.'],
-    [401, 'BAD_CREDENTIALS', 'Неверный email или пароль.'],
+    [401, 'BAD_CREDENTIALS', 'Неверный логин или пароль.'],
     [403, 'FORBIDDEN', 'Недостаточно прав для этого действия.'],
     [403, 'CSRF_INVALID', 'Сессия устарела. Обновите страницу.'],
     [404, 'NOT_FOUND', 'Опрос не найден.'],
-    [409, 'EMAIL_TAKEN', 'Почта уже занята.'],
+    [409, 'LOGIN_TAKEN', 'Этот логин уже занят.'],
   ] as const)('сохраняет статус %i, код %s и сообщение', async (status, code, message) => {
     const response = Response.json({ code, message: ` ${message} ` }, { status });
     const error = await responseError(response);
@@ -19,13 +23,16 @@ describe('ответы API об ошибках', () => {
 
   it.each([
     [400, null],
+    [409, { code: 'LOGIN_TAKEN', message: 'Запись в базу не удалась' }],
+    [401, { code: 'BAD_CREDENTIALS', message: 'Сбой входа на internal-host' }],
+    [400, { code: 'VALIDATION_ERROR', message: 'Укажите логин; Ошибка БД на internal-host' }],
     [400, { code: 'VALIDATION_ERROR', message: 42 }],
     [400, { code: 'VALIDATION_ERROR', message: '  ' }],
     [400, { code: 'VALIDATION_ERROR', message: 'NullPointerException' }],
     [403, { code: 'FORBIDDEN', message: '<html>Ошибка</html>' }],
     [403, { code: 'CSRF_INVALID', message: 'Ошибка\n at org.example.Service' }],
     [403, { code: 'FORBIDDEN', message: 'Ошибка БД на internal-host' }],
-    [400, { code: 'VALIDATION_ERROR', message: 'Укажите email; Ошибка БД на internal-host' }],
+    [400, { code: 'VALIDATION_ERROR', message: 'Укажите логин; Ошибка БД на internal-host' }],
     [403, { code: 'OTHER', message: 'Ошибка базы данных' }],
     [404, { code: 'FORBIDDEN', message: 'Код не соответствует статусу' }],
     [418, { message: 'Внутренние детали' }],

@@ -196,7 +196,7 @@ describe('SurveyPublicationSection: повторный клик, отмена, �
 
   it('маршрут /surveys/:id/publication открывает опубликованный опрос напрямую и редиректит гостя', async () => {
     vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(jsonResponse({ id: 1, email: 'a@example.test' }))
+      .mockResolvedValueOnce(jsonResponse({ id: 1, login: 'a@example.test' }))
       .mockResolvedValueOnce(jsonResponse(published));
 
     const { unmount } = render(
@@ -288,13 +288,13 @@ describe('регрессии reviewer-d15-005: потеря доступа и с
   it('при 404 после ранее загруженной ссылки убирает старую ссылку, копирование и перепроверяет сессию', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(jsonResponse({ id: 1, email: 'author-a@example.test' }))
+      .mockResolvedValueOnce(jsonResponse({ id: 1, login: 'author-a@example.test' }))
       .mockResolvedValueOnce(jsonResponse(published))
       .mockImplementationOnce(async () => csrfResponse())
       .mockResolvedValueOnce(
         jsonResponse({ code: 'SURVEY_NOT_FOUND', message: 'Опрос не найден' }, 404),
       )
-      .mockResolvedValueOnce(jsonResponse({ id: 2, email: 'author-b@example.test' }))
+      .mockResolvedValueOnce(jsonResponse({ id: 2, login: 'author-b@example.test' }))
       .mockResolvedValueOnce(
         jsonResponse({ code: 'SURVEY_NOT_FOUND', message: 'Опрос не найден' }, 404),
       );
@@ -327,7 +327,7 @@ describe('регрессии reviewer-d15-005: потеря доступа и с
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url === '/api/auth/me') return jsonResponse({ id: 1, email: 'a@example.test' });
+      if (url === '/api/auth/me') return jsonResponse({ id: 1, login: 'a@example.test' });
       if (url === csrfUrl) return csrfResponse();
       if (url === `${baseUrl}/publication`) return jsonResponse(draft);
       if (url === `${baseUrl}/publish`) {
@@ -475,7 +475,7 @@ describe('регрессии reviewer-d15-007: запрет записи не с
     );
     const before = onGuardChange.mock.calls.length;
 
-    fireEvent.click(screen.getByRole('button', { name: 'Обновить состояние' }));
+    fireEvent(document, new Event('visibilitychange'));
     await waitFor(() => expect(screen.queryByText('Опубликован')).not.toBeInTheDocument());
     await new Promise((resolve) => setTimeout(resolve, 20));
     const during = onGuardChange.mock.calls.slice(before).map(([guard]) => guard.published);
@@ -496,7 +496,8 @@ describe('регрессии reviewer-d15-007: запрет записи не с
       <SurveyPublicationSection surveyId="42" onExpired={vi.fn()} onAccessLost={onAccessLost} />,
     );
     if (refreshes) {
-      fireEvent.click(await screen.findByRole('button', { name: 'Обновить состояние' }));
+      await screen.findByText('Опубликован');
+      fireEvent(document, new Event('visibilitychange'));
     }
     expect(await screen.findByRole('alert')).toHaveTextContent('Опрос не найден');
     expect(onAccessLost).toHaveBeenCalledTimes(1);
@@ -513,7 +514,7 @@ function routeFetch(routes: Record<string, () => Response | Promise<Response>>) 
 
 describe('регрессии reviewer-d15-007: смена пользователя в другой вкладке', () => {
   it('при возврате фокуса перепроверяет /me и убирает ссылку прежнего пользователя', async () => {
-    let currentUser = { id: 1, email: 'author-a@example.test' };
+    let currentUser = { id: 1, login: 'author-a@example.test' };
     routeFetch({
       'GET /api/auth/me': () => jsonResponse(currentUser),
       [`GET ${baseUrl}/publication`]: () =>
@@ -526,7 +527,7 @@ describe('регрессии reviewer-d15-007: смена пользовател
     );
     expect(await screen.findByDisplayValue(`${window.location.origin}/s/${pubId}`)).toBeVisible();
 
-    currentUser = { id: 2, email: 'author-b@example.test' };
+    currentUser = { id: 2, login: 'author-b@example.test' };
     fireEvent.focus(window);
 
     expect(await screen.findByText('author-b@example.test')).toBeVisible();
@@ -539,7 +540,7 @@ describe('регрессии reviewer-d15-007: смена пользовател
   });
 
   it('поздний 200 прежнего пользователя после смены сессии не показывает ссылку', async () => {
-    let currentUser = { id: 1, email: 'author-a@example.test' };
+    let currentUser = { id: 1, login: 'author-a@example.test' };
     let finishPost!: (value: Response) => void;
     routeFetch({
       'GET /api/auth/me': () => jsonResponse(currentUser),
@@ -559,7 +560,7 @@ describe('регрессии reviewer-d15-007: смена пользовател
     fireEvent.click(await screen.findByRole('button', { name: 'Опубликовать опрос' }));
     await waitFor(() => expect(finishPost).toBeDefined());
 
-    currentUser = { id: 2, email: 'author-b@example.test' };
+    currentUser = { id: 2, login: 'author-b@example.test' };
     fireEvent.focus(window);
     expect(await screen.findByText('author-b@example.test')).toBeVisible();
     finishPost(jsonResponse(published));
@@ -572,8 +573,8 @@ describe('регрессии reviewer-d15-007: смена пользовател
 });
 
 const link = `${window.location.origin}/s/${pubId}`;
-const authorA = { id: 1, email: 'author-a@example.test' };
-const authorB = { id: 2, email: 'author-b@example.test' };
+const authorA = { id: 1, login: 'author-a@example.test' };
+const authorB = { id: 2, login: 'author-b@example.test' };
 
 function renderApp() {
   render(
@@ -585,7 +586,7 @@ function renderApp() {
 
 function expectPreviousSessionHidden() {
   expect(screen.getByDisplayValue(link)).not.toBeVisible();
-  expect(screen.queryByText(authorA.email)).not.toBeInTheDocument();
+  expect(screen.queryByText(authorA.login)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Копировать ссылку' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Закрыть приём ответов' })).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Мои опросы' })).not.toBeInTheDocument();
@@ -607,7 +608,7 @@ describe('регрессии astra-d15-016: сбой фоновой перепр
         fetchMock.mock.calls.filter(([url]) => url === `${baseUrl}/publication`).length;
       renderApp();
       expect(await screen.findByDisplayValue(link)).toBeVisible();
-      expect(screen.getByText(authorA.email)).toBeVisible();
+      expect(screen.getByText(authorA.login)).toBeVisible();
       const loads = publicationLoads();
 
       me = failure;
@@ -620,7 +621,7 @@ describe('регрессии astra-d15-016: сбой фоновой перепр
       fireEvent.click(screen.getByRole('button', { name: 'Повторить проверку' }));
 
       await waitFor(() => expect(screen.getByDisplayValue(link)).toBeVisible());
-      expect(screen.getByText(authorA.email)).toBeVisible();
+      expect(screen.getByText(authorA.login)).toBeVisible();
       expect(screen.getByRole('button', { name: 'Закрыть приём ответов' })).toBeVisible();
       expect(publicationLoads()).toBe(loads);
     },
@@ -649,7 +650,7 @@ describe('регрессии astra-d15-016: скрытие до ответа /me
 
     answer(jsonResponse(authorA));
     await waitFor(() => expect(screen.getByDisplayValue(link)).toBeVisible());
-    expect(screen.getByText(authorA.email)).toBeVisible();
+    expect(screen.getByText(authorA.login)).toBeVisible();
   });
 
   it('скрывает прежнюю сессию сразу при уходе со вкладки', async () => {
@@ -698,7 +699,7 @@ describe('регрессии samir-d15-011: повторный уход со в�
     visibility.mockReturnValue('visible');
     fireEvent(document, new Event('visibilitychange'));
     await waitFor(() => expect(screen.getByDisplayValue(link)).toBeVisible());
-    expect(screen.getByText(authorA.email)).toBeVisible();
+    expect(screen.getByText(authorA.login)).toBeVisible();
   });
 
   it('поздний 200 прежнего пользователя при сбое /me не показывает ссылку и действия', async () => {
@@ -731,7 +732,7 @@ describe('регрессии samir-d15-011: повторный уход со в�
 
     meFails = false;
     fireEvent.click(screen.getByRole('button', { name: 'Повторить проверку' }));
-    expect(await screen.findByText(authorB.email)).toBeVisible();
+    expect(await screen.findByText(authorB.login)).toBeVisible();
     expect(await screen.findByRole('alert')).toHaveTextContent('Опрос не найден');
     expect(screen.queryByDisplayValue(link)).not.toBeInTheDocument();
   });
@@ -750,12 +751,12 @@ describe('стык с #24: одна проверка сессии на возв�
         <App />
       </MemoryRouter>,
     );
-    expect(await screen.findByText(authorA.email)).toBeVisible();
+    expect(await screen.findByText(authorA.login)).toBeVisible();
     expect(await screen.findByText(/У вас пока нет опросов/)).toBeVisible();
     const before = meCalls();
 
     fireEvent.focus(window);
-    expect(await screen.findByText(authorA.email)).toBeVisible();
+    expect(await screen.findByText(authorA.login)).toBeVisible();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(meCalls()).toBe(before + 1);
     expect(screen.getByRole('link', { name: 'Мои опросы' })).toBeVisible();
@@ -775,7 +776,7 @@ describe('стык с #24: одна проверка сессии на возв�
     const before = meCalls().length;
 
     fireEvent.focus(window);
-    expect(await screen.findByText(authorA.email)).toBeVisible();
+    expect(await screen.findByText(authorA.login)).toBeVisible();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(meCalls()).toHaveLength(before + 1);
   });

@@ -54,7 +54,7 @@ class SurveyResultsControllerIT {
         Browser author = loggedIn("author@example.com");
         jdbcTemplate.update("""
                 insert into survey(id, author_id, title, status)
-                select 10, id, 'Обед', 'CLOSED' from users where email = 'author@example.com'
+                select 10, id, 'Обед', 'CLOSED' from users where login = 'author@example.com'
                 """);
         jdbcTemplate.update("""
                 insert into question(id, survey_id, position, type, text, allow_other) values
@@ -184,18 +184,18 @@ class SurveyResultsControllerIT {
                 .isEqualTo(jsonMapper.valueToTree(ErrorResponse.forStatus(status)));
     }
 
-    private Browser loggedIn(String email) throws Exception {
-        return loggedIn(email, null);
+    private Browser loggedIn(String login) throws Exception {
+        return loggedIn(login, null);
     }
 
-    private Browser loggedIn(String email, Long id) throws Exception {
+    private Browser loggedIn(String login, Long id) throws Exception {
         Browser browser = new Browser();
         browser.fetchCsrfToken();
         String credentials = jsonMapper.writeValueAsString(
-                Map.of("email", email, "password", "secret-password"));
+                Map.of("login", login, "password", "secret-password"));
         assertThat(browser.post("/api/auth/register", credentials).statusCode()).isEqualTo(HttpStatus.CREATED.value());
         if (id != null) {
-            jdbcTemplate.update("update users set id = ? where email = ?", id, email);
+            jdbcTemplate.update("update users set id = ? where login = ?", id, login);
         }
         assertThat(browser.post("/api/auth/login", credentials).statusCode()).isEqualTo(HttpStatus.OK.value());
         return browser;

@@ -104,7 +104,9 @@ it.each([
   const save = vi.fn();
   render(<Form save={save} />);
   select('N раз');
+  expect(screen.queryByRole('alert')).toBeNull();
   const input = typeCount(text);
+  if (!text) fireEvent.blur(input);
   expect(input).toBeInvalid();
   expect(input).toHaveAccessibleDescription(/Введите целое число/);
   expect(screen.getByRole('alert')).toHaveTextContent('от 1 до 2 147 483 647');

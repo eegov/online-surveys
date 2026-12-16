@@ -1,7 +1,9 @@
 package io.github.eegov.surveys.submission;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
+import io.github.eegov.surveys.statistics.SurveyResults;
 import io.github.eegov.surveys.statistics.SurveyResults.Reach;
 import io.github.eegov.surveys.statistics.SurveyStatisticsService;
 import java.io.IOException;
@@ -83,7 +85,7 @@ class PublicSurveyIT {
     @BeforeEach
     void prepareAuthor() {
         jdbc.update("delete from users");
-        author = jdbc.queryForObject("insert into users (email, password_hash) values (?, 'x') returning id",
+        author = jdbc.queryForObject("insert into users (login, password_hash) values (?, 'x') returning id",
                 Long.class, AUTHOR);
     }
 
@@ -147,6 +149,50 @@ class PublicSurveyIT {
         assertThat(closedReach).isEqualTo(new Reach(2, new BigDecimal("2.00"), new BigDecimal("50.00"), false));
         assertThat(statistics.get(author, surveyId(survey("OPEN", null))).orElseThrow().reach())
                 .isEqualTo(new Reach(0, null, null, true));
+    }
+
+    @Test
+    void authorOwnPublicSubmissionIsTestInBothModesAndLeavesStatisticsReachAndLimitIntact() throws Exception {
+        for (String mode : List.of("OPEN", "AUTHENTICATED")) {
+            Browser owner = new Browser();
+            owner.signIn("owner-" + mode.toLowerCase() + "@example.test");
+            author = jdbc.queryForObject("select id from users where login = ?", Long.class,
+                    "owner-" + mode.toLowerCase() + "@example.test");
+            String survey = survey(mode, 1);
+            long id = surveyId(survey);
+            Browser respondent = new Browser();
+            if ("AUTHENTICATED".equals(mode)) {
+                respondent.signIn("respondent-" + mode.toLowerCase() + "@example.test");
+            }
+
+            assertThat(owner.pass(survey, NO).statusCode()).isEqualTo(HttpStatus.OK.value());
+            assertThat(owner.pass(survey, NO).statusCode()).isEqualTo(HttpStatus.OK.value());
+            assertThat(respondent.pass(survey, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
+            assertDenied(respondent.post(BASE + survey, null), SurveyDenial.LIMIT_REACHED);
+
+            List<Map<String, Object>> rows = jdbc.queryForList("select respondent_key, user_id, is_test"
+                    + " from submission where survey_id = ? order by id", id);
+            System.out.printf("evidence: author-own %s rows %s%n", mode, rows.stream()
+                    .map(row -> String.valueOf(row.get("respondent_key")).replaceAll(":.*", ":")
+                            + " user=" + (row.get("user_id") != null) + " test=" + row.get("is_test")).toList());
+            assertThat(rows).extracting(row -> row.get("is_test")).containsExactly(true, true, false);
+            assertThat(rows.subList(0, 2)).allSatisfy(row -> assertThat(row)
+                    .containsEntry("respondent_key", "test:" + author).containsEntry("user_id", author)
+                    .containsEntry("is_test", true));
+            assertThat(rows.get(2)).containsEntry("is_test", false);
+            assertThat((String) rows.get(2).get("respondent_key"))
+                    .startsWith("OPEN".equals(mode) ? "browser:" : "user:");
+
+            var results = statistics.get(author, id).orElseThrow();
+            System.out.printf("evidence: author-own %s completed=%d %s%n", mode, results.completedCount(),
+                    results.reach());
+            assertThat(results.completedCount()).isOne();
+            assertThat(results.reach()).isEqualTo(new Reach(1, new BigDecimal("1.00"), new BigDecimal("0.00"),
+                    "OPEN".equals(mode)));
+            assertThat(((SurveyResults.ChoiceResult) results.questions().getFirst()).distribution())
+                    .extracting(SurveyResults.DistributionRow::text, SurveyResults.DistributionRow::count)
+                    .contains(tuple(YES, 1L), tuple(NO, 0L));
+        }
     }
 
     @Test
@@ -299,7 +345,7 @@ class PublicSurveyIT {
         Browser guest = new Browser();
         Browser member = new Browser();
         member.signIn("member@example.com");
-        long memberId = jdbc.queryForObject("select id from users where email = ?", Long.class,
+        long memberId = jdbc.queryForObject("select id from users where login = ?", Long.class,
                 "member@example.com");
 
         assertThat(guest.pass(open, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
@@ -467,8 +513,8 @@ class PublicSurveyIT {
             assertThat(get("/api/auth/csrf").statusCode()).isEqualTo(HttpStatus.NO_CONTENT.value());
         }
 
-        void signIn(String email) throws IOException, InterruptedException {
-            String credentials = jsonMapper.writeValueAsString(Map.of("email", email, "password", "secret-password"));
+        void signIn(String login) throws IOException, InterruptedException {
+            String credentials = jsonMapper.writeValueAsString(Map.of("login", login, "password", "secret-password"));
             post("/api/auth/register", credentials);
             assertThat(post("/api/auth/login", credentials).statusCode()).isEqualTo(HttpStatus.OK.value());
         }

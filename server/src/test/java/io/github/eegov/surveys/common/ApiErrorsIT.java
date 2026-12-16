@@ -137,7 +137,7 @@ class ApiErrorsIT {
         Browser browser = new Browser();
         browser.fetchCsrfToken();
         String credentials = jsonMapper.writeValueAsString(
-                Map.of("email", "user@example.com", "password", "secret-password"));
+                Map.of("login", "user@example.com", "password", "secret-password"));
         assertThat(browser.post("/api/auth/register", credentials).statusCode()).isEqualTo(HttpStatus.CREATED.value());
         assertThat(browser.post("/api/auth/login", credentials).statusCode()).isEqualTo(HttpStatus.OK.value());
         return browser;

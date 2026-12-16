@@ -62,15 +62,16 @@ class RespondentIdentitiesTest {
     }
 
     @Test
-    void onlyAuthorGetsTestIdentitySeparateFromOwnRegularOne() {
+    void onlyAuthorGetsTestIdentityAlsoOnOwnPublicLink() {
         for (AccessMode mode : AccessMode.values()) {
             Survey survey = survey(mode);
 
             RespondentIdentity test = identities.authorTest(survey, author);
 
             assertThat(test).isEqualTo(new RespondentIdentity("test:" + AUTHOR_ID, AUTHOR_ID, true));
-            assertThat(test.key()).isNotEqualTo(identities.respondent(survey, author, LABEL).key());
-            assertThat(identities.respondent(survey, author, LABEL).test()).isFalse();
+            assertThat(identities.respondent(survey, author, LABEL)).isEqualTo(test);
+            assertThat(identities.respondent(survey, author, null)).isEqualTo(test);
+            assertThat(identities.respondent(survey, other, LABEL).test()).isFalse();
             assertThatThrownBy(() -> identities.authorTest(survey, other))
                     .isInstanceOf(NotSurveyAuthorException.class);
             assertThatThrownBy(() -> identities.authorTest(survey, null))
@@ -94,8 +95,8 @@ class RespondentIdentitiesTest {
         return survey;
     }
 
-    private static AuthUser authUser(long id, String email) {
-        User user = new User(email, "hash");
+    private static AuthUser authUser(long id, String login) {
+        User user = new User(login, "hash");
         ReflectionTestUtils.setField(user, "id", id);
         try {
             return ReflectionUtils.accessibleConstructor(AuthUser.class, User.class).newInstance(user);

@@ -9,7 +9,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 /**
- * Регистрация пользователя: email приводится к нижнему регистру, пароль хранится только в виде хеша.
+ * Регистрация пользователя. Логин приводится к нижнему регистру, пароль хранится только в виде хеша.
  */
 @Service
 public class AuthService {
@@ -28,21 +28,21 @@ public class AuthService {
     /**
      * Создаёт пользователя.
      *
-     * @throws EmailTakenException если email уже занят, в том числе в другом регистре
-     * @throws DataIntegrityViolationException если при записи нарушено ограничение, но адрес не занят
+     * @throws LoginTakenException если логин уже занят, в том числе в другом регистре
+     * @throws DataIntegrityViolationException если при записи нарушено ограничение, но логин не занят
      */
     public void register(RegisterRequest request) {
-        String email = normalizeEmail(request.email());
-        if (users.findByEmailIgnoreCase(email).isPresent()) {
-            throw new EmailTakenException();
+        String login = normalizeLogin(request.login());
+        if (users.findByLoginIgnoreCase(login).isPresent()) {
+            throw new LoginTakenException();
         }
         try {
-            users.saveAndFlush(new User(email, passwordEncoder.encode(request.password())));
+            users.saveAndFlush(new User(login, passwordEncoder.encode(request.password())));
         } catch (DataIntegrityViolationException e) {
-            // Параллельная регистрация того же адреса срабатывает на уникальном индексе по lower(email).
-            // Если адрес и после ошибки свободен, нарушено другое ограничение: это сбой, а не дубль.
-            if (users.findByEmailIgnoreCase(email).isPresent()) {
-                throw new EmailTakenException();
+            // Параллельная регистрация того же логина срабатывает на уникальном индексе по lower(login).
+            // Если логин и после ошибки свободен, нарушено другое ограничение: это сбой, а не дубль.
+            if (users.findByLoginIgnoreCase(login).isPresent()) {
+                throw new LoginTakenException();
             }
             throw e;
         }
@@ -52,7 +52,21 @@ public class AuthService {
         return password.getBytes(StandardCharsets.UTF_8).length <= BCRYPT_MAX_BYTES;
     }
 
-    static String normalizeEmail(String email) {
-        return email.trim().toLowerCase(Locale.ROOT);
+    /** Убираем по краям символы trim(), разделители и невидимые форматирующие символы Unicode. */
+    static String normalizeLogin(String login) {
+        int start = 0;
+        int end = login.length();
+        while (start < end && isLoginPadding(login.codePointAt(start))) {
+            start += Character.charCount(login.codePointAt(start));
+        }
+        while (end > start && isLoginPadding(login.codePointBefore(end))) {
+            end -= Character.charCount(login.codePointBefore(end));
+        }
+        return login.substring(start, end).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isLoginPadding(int codePoint) {
+        return codePoint <= ' ' || Character.isSpaceChar(codePoint)
+                || Character.getType(codePoint) == Character.FORMAT;
     }
 }

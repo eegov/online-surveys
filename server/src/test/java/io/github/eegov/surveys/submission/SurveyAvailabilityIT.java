@@ -84,7 +84,7 @@ class SurveyAvailabilityIT {
     @BeforeEach
     void prepareAuthor() {
         jdbc.update("delete from users");
-        author = jdbc.queryForObject("insert into users (email, password_hash) values ('author@example.com', 'x')"
+        author = jdbc.queryForObject("insert into users (login, password_hash) values ('author@example.com', 'x')"
                 + " returning id", Long.class);
     }
 
@@ -293,8 +293,8 @@ class SurveyAvailabilityIT {
                     .isEqualTo(HttpStatus.NO_CONTENT.value());
         }
 
-        void signIn(String email) throws IOException, InterruptedException {
-            String credentials = jsonMapper.writeValueAsString(Map.of("email", email, "password", "secret-password"));
+        void signIn(String login) throws IOException, InterruptedException {
+            String credentials = jsonMapper.writeValueAsString(Map.of("login", login, "password", "secret-password"));
             post("/api/auth/register", credentials);
             assertThat(post("/api/auth/login", credentials).statusCode()).isEqualTo(HttpStatus.OK.value());
         }

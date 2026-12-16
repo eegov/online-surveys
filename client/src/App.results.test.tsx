@@ -3,7 +3,7 @@ import { Link, MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import App from './App';
 
-const user = { id: 1, email: 'demo@example.org' };
+const user = { id: 1, login: 'demo@example.org' };
 const me = () => Response.json(user);
 const choice = {
   id: 1,

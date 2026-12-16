@@ -15,7 +15,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * Проверка миграции V2 поверх ранее созданных данных схемы V1 на настоящем PostgreSQL:
+ * Проверка миграций V2 и V3 поверх данных схемы V1 на PostgreSQL. Проверяем сохранность аккаунта,
  * заполнение {@code public_id} для уже опубликованных и закрытых опросов, сохранение {@code NULL}
  * у черновиков, уникальный индекс и ограничения целостности.
  */
@@ -29,7 +29,7 @@ class SurveyPublicationMigrationIT {
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine");
 
     @Test
-    void migrationV2BackfillsExistingPublishedAndClosedSurveysAndEnforcesConstraints() throws Exception {
+    void migrationPreservesLegacyAccountAndBackfillsPublishedAndClosedSurveys() throws Exception {
         Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")
@@ -55,6 +55,22 @@ class SurveyPublicationMigrationIT {
                 .migrate();
 
         try (Connection connection = openConnection()) {
+            try (PreparedStatement user = connection.prepareStatement(
+                    "select login, password_hash from users where id = ?")) {
+                user.setLong(1, authorId);
+                try (ResultSet row = user.executeQuery()) {
+                    assertThat(row.next()).isTrue();
+                    assertThat(row.getString("login")).isEqualTo("legacy@example.com");
+                    assertThat(row.getString("password_hash")).isEqualTo("hash");
+                }
+            }
+            assertThat(querySingleString(connection,
+                    "select indexdef from pg_indexes where indexname = 'uk_users_login'"))
+                    .contains("UNIQUE INDEX").contains("lower(").contains("login");
+            assertThat(querySingleString(connection,
+                    "select conname from pg_constraint where conrelid = 'users'::regclass "
+                            + "and conname = 'users_login_not_null' and contype = 'n'"))
+                    .isEqualTo("users_login_not_null");
             String draftPublicId = selectPublicId(connection, draftId);
             String publishedPublicId = selectPublicId(connection, publishedId);
             String closedPublicId = selectPublicId(connection, closedId);
@@ -102,10 +118,11 @@ class SurveyPublicationMigrationIT {
         return DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
     }
 
-    private long insertUser(Connection connection, String email) throws SQLException {
+    // Здесь ещё действует V1. Имя столбца меняется при последующей миграции V3.
+    private long insertUser(Connection connection, String login) throws SQLException {
         try (PreparedStatement stmt = connection.prepareStatement(
                 "insert into users (email, password_hash) values (?, 'hash') returning id")) {
-            stmt.setString(1, email);
+            stmt.setString(1, login);
             try (ResultSet rs = stmt.executeQuery()) {
                 rs.next();
                 return rs.getLong(1);

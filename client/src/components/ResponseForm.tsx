@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type SubmitEvent } from 'react';
 import {
+  answerLimit,
   emptyAnswer,
   readAnswer,
   type DraftAnswer,
@@ -13,6 +14,50 @@ interface FieldProps {
   question: ResponseQuestion;
   value: DraftAnswer;
   change: (value: DraftAnswer) => void;
+}
+
+function AnswerText({ question, value, change }: FieldProps) {
+  const hint = useId();
+  const [rejected, setRejected] = useState(false);
+  const other = question.type !== 'TEXT';
+  return (
+    <>
+      <textarea
+        rows={other ? 2 : 4}
+        aria-label={other ? 'Ваш вариант' : 'Ваш ответ'}
+        aria-describedby={hint}
+        required={other || question.required}
+        maxLength={answerLimit}
+        value={value.text}
+        onPaste={(event) => {
+          const field = event.currentTarget;
+          const available =
+            answerLimit - field.value.length + field.selectionEnd - field.selectionStart;
+          const text = event.clipboardData.getData('text/plain');
+          // Не передаём огромную строку в разметку textarea. CRLF занимает один символ в поле.
+          const tooLong =
+            text.length > available * 2 || text.replaceAll('\r\n', '\n').length > available;
+          if (tooLong) event.preventDefault();
+          setRejected(tooLong);
+        }}
+        onChange={(event) => {
+          const text = event.target.value;
+          setRejected(text.length > answerLimit);
+          if (text.length <= answerLimit) change({ ...value, text });
+        }}
+      />
+      <div id={hint} className={styles.counter}>
+        {rejected && (
+          <span role="alert" className={styles.error}>
+            Текст не вставлен. Сократите его и попробуйте снова.
+          </span>
+        )}
+        <span>
+          {value.text.length} из {answerLimit} символов
+        </span>
+      </div>
+    </>
+  );
 }
 
 type ChoiceFieldProps = FieldProps & { question: Exclude<ResponseQuestion, { type: 'TEXT' }> };
@@ -57,15 +102,7 @@ function Choices({ question, value, change }: ChoiceFieldProps) {
             />
             Другое
           </label>
-          {value.other && (
-            <textarea
-              rows={2}
-              aria-label="Ваш вариант"
-              required
-              value={value.text}
-              onChange={(event) => change({ ...value, text: event.target.value })}
-            />
-          )}
+          {value.other && <AnswerText question={question} value={value} change={change} />}
         </>
       )}
       {single && !question.required && (value.other || value.optionIds.length > 0) && (
@@ -104,16 +141,10 @@ function ResponseField({
       </legend>
       <div className={styles.hint} id={hint}>
         {question.required ? 'Обязательный вопрос' : 'Можно пропустить'}
-        {question.type === 'MULTIPLE_CHOICE' && '. Можно выбрать несколько вариантов'}
+        {question.type === 'MULTIPLE_CHOICE' && '. Выберите один или несколько вариантов'}
       </div>
       {question.type === 'TEXT' ? (
-        <textarea
-          rows={4}
-          aria-label="Ваш ответ"
-          required={question.required}
-          value={value.text}
-          onChange={(event) => change({ ...value, text: event.target.value })}
-        />
+        <AnswerText question={question} value={value} change={change} />
       ) : (
         <Choices question={question} value={value} change={change} />
       )}
@@ -127,12 +158,13 @@ function ResponseField({
 }
 
 interface ResponseFormProps {
+  test?: boolean;
   survey: ResponseSurvey;
   // Обработчик завершается успешно только после подтверждения сохранения.
   onSubmit: (answers: ResponseAnswer[]) => Promise<void>;
 }
 
-function Questionnaire({ survey, onSubmit }: ResponseFormProps) {
+function Questionnaire({ survey, onSubmit, test }: ResponseFormProps) {
   const [draft, setDraft] = useState<Record<number, DraftAnswer>>({});
   const [validate, setValidate] = useState(false);
   const [state, setState] = useState<'editing' | 'pending' | 'failed' | 'sent'>('editing');
@@ -166,12 +198,17 @@ function Questionnaire({ survey, onSubmit }: ResponseFormProps) {
   if (state === 'sent')
     return (
       <p role="status" tabIndex={-1} ref={(node) => node?.focus()}>
-        Спасибо! Ваши ответы приняты.
+        {test ? 'Тест завершён. Ответы не вошли в статистику.' : 'Спасибо! Ваши ответы приняты.'}
       </p>
     );
   if (survey.questions.length === 0) return <p role="status">В опросе пока нет вопросов.</p>;
   return (
     <form noValidate onSubmit={submit}>
+      {test && (
+        <p className={styles.hint}>
+          Вы автор опроса. Ваши ответы не попадут в статистику и не израсходуют попытку.
+        </p>
+      )}
       {survey.description && <p className={styles.description}>{survey.description}</p>}
       <fieldset disabled={pending || state === 'failed'} className={styles.questions}>
         {survey.questions.map((question, index) => (

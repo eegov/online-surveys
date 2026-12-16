@@ -3,11 +3,11 @@ import { exactId, isLongId } from './longId';
 
 export interface User {
   id: number | string;
-  email: string;
+  login: string;
 }
 
 export interface Credentials {
-  email: string;
+  login: string;
   password: string;
 }
 
@@ -27,12 +27,12 @@ async function readUser(response: Response): Promise<User> {
     exact === null ? await readJson(response) : JSON.parse(await response.text(), exactId);
   if (
     (typeof user?.id !== 'number' && typeof user?.id !== 'string') ||
-    typeof user.email !== 'string' ||
-    !user.email.trim()
+    typeof user.login !== 'string' ||
+    !user.login.trim()
   ) {
     throw new AuthError('Не удалось проверить данные пользователя.');
   }
-  return { id: checkedUserId(user.id, exact), email: user.email };
+  return { id: checkedUserId(user.id, exact), login: user.login };
 }
 
 function checkedUserId(id: string | number, exact: string | null) {

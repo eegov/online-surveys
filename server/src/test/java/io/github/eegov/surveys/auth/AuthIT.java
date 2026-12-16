@@ -41,7 +41,7 @@ import tools.jackson.databind.json.JsonMapper;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class AuthIT {
 
-    private static final String EMAIL = "user@example.com";
+    private static final String LOGIN = "user@example.com";
     private static final String PASSWORD = "secret-password";
     private static final String CSRF_MESSAGE = "Сессия устарела. Обновите страницу и повторите действие";
     /** Укладывается в 72 символа, но в UTF-8 занимает 80 байт. */
@@ -94,24 +94,62 @@ class AuthIT {
 
         assertThat(response.statusCode()).isEqualTo(HTTP_CREATED);
         assertThat(response.body()).isEmpty();
-        Map<String, Object> row = jdbcTemplate.queryForMap("select email, password_hash from users");
+        Map<String, Object> row = jdbcTemplate.queryForMap("select login, password_hash from users");
         String hash = (String) row.get("password_hash");
-        assertThat(row.get("email")).isEqualTo(EMAIL);
+        assertThat(row.get("login")).isEqualTo(LOGIN);
         assertThat(hash).startsWith("{bcrypt}$2").doesNotContain(PASSWORD);
         assertThat(passwordEncoder.matches(PASSWORD, hash)).isTrue();
         assertThat(browser.get("/api/auth/me").statusCode()).isEqualTo(HTTP_UNAUTHORIZED);
     }
 
     @Test
-    void sameEmailInAnotherCaseCannotRegisterTwice() throws Exception {
+    void loginWithoutAtSignWorksAndIsUniqueIgnoringCase() throws Exception {
         Browser browser = new Browser();
         browser.fetchCsrfToken();
-        browser.post("/api/auth/register", credentials(EMAIL, PASSWORD));
+        String login = "Участник-51";
+        assertThat(browser.post("/api/auth/register", credentials(" " + login + " ", PASSWORD)).statusCode())
+                .isEqualTo(HTTP_CREATED);
+        assertThat(browser.post("/api/auth/register", credentials("участник-51", PASSWORD)).statusCode())
+                .isEqualTo(HTTP_CONFLICT);
+        assertThat(browser.post("/api/auth/login", credentials("УЧАСТНИК-51", PASSWORD)).statusCode())
+                .isEqualTo(HTTP_OK);
+        assertThat(read(browser.get("/api/auth/me"), UserResponse.class).login()).isEqualTo("участник-51");
+        assertThat(jdbcTemplate.queryForObject("select count(*) from users", Integer.class)).isOne();
+    }
+
+    @Test
+    void invisibleLoginCharactersCannotCreateBlankOrDuplicateAccounts() throws Exception {
+        Browser browser = new Browser();
+        browser.fetchCsrfToken();
+        for (String endpoint : List.of("/api/auth/register", "/api/auth/login")) {
+            for (String blank : List.of("\u00a0\u00a0", "\u2007", "\u3000", "\u200b", " \u00a0\u200b ")) {
+                assertError(browser.post(endpoint, credentials(blank, PASSWORD)),
+                        HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Укажите логин");
+            }
+            assertError(browser.post(endpoint, credentials("Ав\u200bтор", PASSWORD)),
+                    HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Уберите управляющие символы из логина");
+        }
+
+        assertThat(browser.post("/api/auth/register", credentials("Автор-7", PASSWORD)).statusCode())
+                .isEqualTo(HTTP_CREATED);
+        assertError(browser.post("/api/auth/register", credentials("АВТОР-7\u00a0", PASSWORD)),
+                HTTP_CONFLICT, "LOGIN_TAKEN", "Этот логин уже занят");
+        assertThat(browser.post("/api/auth/login", credentials("\u200bАвтор-7\u2007", PASSWORD)).statusCode())
+                .isEqualTo(HTTP_OK);
+        assertThat(read(browser.get("/api/auth/me"), UserResponse.class).login()).isEqualTo("автор-7");
+        assertThat(jdbcTemplate.queryForObject("select count(*) from users", Integer.class)).isOne();
+    }
+
+    @Test
+    void sameLoginInAnotherCaseCannotRegisterTwice() throws Exception {
+        Browser browser = new Browser();
+        browser.fetchCsrfToken();
+        browser.post("/api/auth/register", credentials(LOGIN, PASSWORD));
 
         HttpResponse<String> response = browser.post("/api/auth/register",
                 credentials("USER@example.COM", "another-password"));
 
-        assertError(response, HTTP_CONFLICT, "EMAIL_TAKEN", "Пользователь с таким email уже зарегистрирован");
+        assertError(response, HTTP_CONFLICT, "LOGIN_TAKEN", "Этот логин уже занят");
         assertThat(jdbcTemplate.queryForObject("select count(*) from users", Integer.class)).isEqualTo(1);
     }
 
@@ -124,26 +162,26 @@ class AuthIT {
         HttpResponse<String> login = browser.post("/api/auth/login", credentials(" User@EXAMPLE.com ", PASSWORD));
 
         assertThat(login.statusCode()).isEqualTo(HTTP_OK);
-        assertThat(read(login, UserResponse.class)).isEqualTo(new UserResponse(id, EMAIL));
+        assertThat(read(login, UserResponse.class)).isEqualTo(new UserResponse(id, LOGIN));
         for (int i = 0; i < 2; i++) {
             HttpResponse<String> me = browser.get("/api/auth/me");
             assertThat(me.statusCode()).isEqualTo(HTTP_OK);
-            assertThat(read(me, UserResponse.class)).isEqualTo(new UserResponse(id, EMAIL));
+            assertThat(read(me, UserResponse.class)).isEqualTo(new UserResponse(id, LOGIN));
         }
     }
 
     @Test
-    void wrongPasswordAndUnknownEmailAreRejectedTheSameWay() throws Exception {
+    void wrongPasswordAndUnknownLoginAreRejectedTheSameWay() throws Exception {
         registerUser();
         Browser browser = new Browser();
         browser.fetchCsrfToken();
 
-        HttpResponse<String> wrongPassword = browser.post("/api/auth/login", credentials(EMAIL, "wrong-password"));
-        HttpResponse<String> unknownEmail = browser.post("/api/auth/login",
+        HttpResponse<String> wrongPassword = browser.post("/api/auth/login", credentials(LOGIN, "wrong-password"));
+        HttpResponse<String> unknownLogin = browser.post("/api/auth/login",
                 credentials("nobody@example.com", PASSWORD));
 
-        assertError(wrongPassword, HTTP_UNAUTHORIZED, "BAD_CREDENTIALS", "Неверный email или пароль");
-        assertError(unknownEmail, HTTP_UNAUTHORIZED, "BAD_CREDENTIALS", "Неверный email или пароль");
+        assertError(wrongPassword, HTTP_UNAUTHORIZED, "BAD_CREDENTIALS", "Неверный логин или пароль");
+        assertError(unknownLogin, HTTP_UNAUTHORIZED, "BAD_CREDENTIALS", "Неверный логин или пароль");
         assertThat(browser.get("/api/auth/me").statusCode()).isEqualTo(HTTP_UNAUTHORIZED);
     }
 
@@ -152,14 +190,14 @@ class AuthIT {
         String password = "a".repeat(BCRYPT_MAX_BYTES);
         Browser browser = new Browser();
         browser.fetchCsrfToken();
-        assertThat(browser.post("/api/auth/register", credentials(EMAIL, password)).statusCode())
+        assertThat(browser.post("/api/auth/register", credentials(LOGIN, password)).statusCode())
                 .isEqualTo(HTTP_CREATED);
 
-        HttpResponse<String> longer = browser.post("/api/auth/login", credentials(EMAIL, password + "wrong"));
+        HttpResponse<String> longer = browser.post("/api/auth/login", credentials(LOGIN, password + "wrong"));
 
-        assertError(longer, HTTP_UNAUTHORIZED, "BAD_CREDENTIALS", "Неверный email или пароль");
+        assertError(longer, HTTP_UNAUTHORIZED, "BAD_CREDENTIALS", "Неверный логин или пароль");
         assertThat(browser.get("/api/auth/me").statusCode()).isEqualTo(HTTP_UNAUTHORIZED);
-        assertThat(browser.post("/api/auth/login", credentials(EMAIL, password)).statusCode()).isEqualTo(HTTP_OK);
+        assertThat(browser.post("/api/auth/login", credentials(LOGIN, password)).statusCode()).isEqualTo(HTTP_OK);
     }
 
     @Test
@@ -169,7 +207,7 @@ class AuthIT {
         browser.fetchCsrfToken();
         String tokenBeforeLogin = browser.cookie("XSRF-TOKEN");
 
-        HttpResponse<String> login = browser.post("/api/auth/login", credentials(EMAIL, PASSWORD));
+        HttpResponse<String> login = browser.post("/api/auth/login", credentials(LOGIN, PASSWORD));
         String firstSession = browser.cookie("JSESSIONID");
         String tokenAfterLogin = browser.cookie("XSRF-TOKEN");
 
@@ -182,7 +220,7 @@ class AuthIT {
         assertError(staleToken, HTTP_FORBIDDEN, "CSRF_INVALID", CSRF_MESSAGE);
         assertThat(browser.get("/api/auth/me").statusCode()).isEqualTo(HTTP_OK);
 
-        assertThat(browser.post("/api/auth/login", credentials(EMAIL, PASSWORD)).statusCode()).isEqualTo(HTTP_OK);
+        assertThat(browser.post("/api/auth/login", credentials(LOGIN, PASSWORD)).statusCode()).isEqualTo(HTTP_OK);
         assertThat(browser.cookie("JSESSIONID")).isNotBlank().isNotEqualTo(firstSession);
     }
 
@@ -191,7 +229,7 @@ class AuthIT {
         registerUser();
         Browser browser = new Browser();
         browser.fetchCsrfToken();
-        browser.post("/api/auth/login", credentials(EMAIL, PASSWORD));
+        browser.post("/api/auth/login", credentials(LOGIN, PASSWORD));
         String session = browser.cookie("JSESSIONID");
         assertThat(getMeWithSessionCookie(session).statusCode()).isEqualTo(HTTP_OK);
 
@@ -210,9 +248,9 @@ class AuthIT {
         browser.fetchCsrfToken();
 
         HttpResponse<String> withoutToken = browser.postWithToken("/api/auth/register",
-                credentials(EMAIL, PASSWORD), null);
+                credentials(LOGIN, PASSWORD), null);
         HttpResponse<String> wrongToken = browser.postWithToken("/api/auth/register",
-                credentials(EMAIL, PASSWORD), "forged-token");
+                credentials(LOGIN, PASSWORD), "forged-token");
 
         assertError(withoutToken, HTTP_FORBIDDEN, "CSRF_INVALID", CSRF_MESSAGE);
         assertError(wrongToken, HTTP_FORBIDDEN, "CSRF_INVALID", CSRF_MESSAGE);
@@ -220,22 +258,41 @@ class AuthIT {
     }
 
     @Test
+    void loginLimitsMatchForRegistrationAndSignIn() throws Exception {
+        Browser browser = new Browser();
+        browser.fetchCsrfToken();
+        String max = "a".repeat(LoginName.MAX_LENGTH);
+        for (String endpoint : List.of("/api/auth/register", "/api/auth/login")) {
+            for (String blank : List.of("", "   ")) {
+                assertError(browser.post(endpoint, credentials(blank, PASSWORD)),
+                        HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Укажите логин");
+            }
+            assertError(browser.post(endpoint, credentials(max + "a", PASSWORD)),
+                    HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Логин должен быть не длиннее 255 символов");
+            assertError(browser.post(endpoint, credentials("a\nb", PASSWORD)),
+                    HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Уберите управляющие символы из логина");
+        }
+        assertThat(browser.post("/api/auth/register", credentials(" " + max + " ", PASSWORD)).statusCode())
+                .isEqualTo(HTTP_CREATED);
+        assertThat(browser.post("/api/auth/login", credentials(max, PASSWORD)).statusCode()).isEqualTo(HTTP_OK);
+        assertThat(read(browser.get("/api/auth/me"), UserResponse.class).login()).isEqualTo(max);
+    }
+
+    @Test
     void invalidRegistrationDataIsRejected() throws Exception {
         Browser browser = new Browser();
         browser.fetchCsrfToken();
 
-        assertError(browser.post("/api/auth/register", credentials("not-an-email", PASSWORD)),
-                HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Некорректный email");
-        assertError(browser.post("/api/auth/register", credentials(EMAIL, "short")),
+        assertError(browser.post("/api/auth/register", credentials(LOGIN, "short")),
                 HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Пароль должен содержать от 8 до 72 символов");
         // 40 символов кириллицы проходят ограничение по символам, но занимают 80 байт, больше предела BCrypt.
-        assertError(browser.post("/api/auth/register", credentials(EMAIL, "ж".repeat(CYRILLIC_LETTERS))),
+        assertError(browser.post("/api/auth/register", credentials(LOGIN, "ж".repeat(CYRILLIC_LETTERS))),
                 HTTP_BAD_REQUEST, "VALIDATION_ERROR",
                 "Пароль слишком длинный: используйте до 36 символов кириллицы или до 72 латинских");
-        assertError(browser.post("/api/auth/register", "{\"email\":"),
+        assertError(browser.post("/api/auth/register", "{\"login\":"),
                 HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Некорректный формат запроса");
         assertError(browser.post("/api/auth/login", credentials(" ", "")),
-                HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Укажите email; Укажите пароль");
+                HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Укажите логин; Укажите пароль");
         assertThat(jdbcTemplate.queryForObject("select count(*) from users", Integer.class)).isZero();
     }
 
@@ -263,7 +320,7 @@ class AuthIT {
     private Long registerUser() throws Exception {
         Browser browser = new Browser();
         browser.fetchCsrfToken();
-        HttpResponse<String> response = browser.post("/api/auth/register", credentials(EMAIL, PASSWORD));
+        HttpResponse<String> response = browser.post("/api/auth/register", credentials(LOGIN, PASSWORD));
         assertThat(response.statusCode()).isEqualTo(HTTP_CREATED);
         return jdbcTemplate.queryForObject("select id from users", Long.class);
     }
@@ -286,8 +343,8 @@ class AuthIT {
         return jsonMapper.readValue(response.body(), type);
     }
 
-    private String credentials(String email, String password) {
-        return jsonMapper.writeValueAsString(Map.of("email", email, "password", password));
+    private String credentials(String login, String password) {
+        return jsonMapper.writeValueAsString(Map.of("login", login, "password", password));
     }
 
     private URI uri(String path) {

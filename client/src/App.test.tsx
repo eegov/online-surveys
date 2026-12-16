@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
@@ -9,8 +9,8 @@ vi.mock('./api/surveys', async (importOriginal) => ({
   fetchSurveys: async () => [],
 }));
 
-const user = { id: 1, email: 'author@example.org' };
-const credentials = { email: user.email, password: ' test-password ' };
+const user = { id: 1, login: 'author@example.org' };
+const credentials = { login: user.login, password: ' test-password ' };
 const guest = () => new Response(null, { status: 401 });
 const empty = () => new Response(null, { status: 204 });
 
@@ -34,8 +34,8 @@ function renderAt(path: string) {
 }
 
 async function submit(label = 'Войти') {
-  const email = await screen.findByLabelText('Электронная почта');
-  fireEvent.change(email, { target: { value: credentials.email } });
+  const login = await screen.findByLabelText('Логин');
+  fireEvent.change(login, { target: { value: credentials.login } });
   fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: credentials.password } });
   fireEvent.click(screen.getByRole('button', { name: label }));
 }
@@ -48,7 +48,7 @@ function interruptedResponse(status: number) {
 
 function expectPrivatePageHidden() {
   expect(screen.queryByText('Мои опросы')).not.toBeInTheDocument();
-  expect(screen.queryByText(user.email)).not.toBeInTheDocument();
+  expect(screen.queryByText(user.login)).not.toBeInTheDocument();
 }
 
 describe('проверка сессии', () => {
@@ -71,7 +71,7 @@ describe('проверка сессии', () => {
         : new Response(null, { status: 500 }),
     );
     renderAt('/');
-    expect(await screen.findByText(/PostgreSQL/)).toBeInTheDocument();
+    expect(await screen.findByText('Допустим.')).toBeInTheDocument();
     expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось проверить сессию');
     expect(screen.getByRole('link', { name: 'Главная' })).toBeInTheDocument();
     expectPrivatePageHidden();
@@ -101,7 +101,7 @@ describe('проверка сессии', () => {
     expectPrivatePageHidden();
     fireEvent.click(screen.getByRole('button', { name: 'Повторить проверку' }));
     expect(await screen.findByRole('heading', { name: 'Мои опросы' })).toBeInTheDocument();
-    expect(screen.getByText(user.email)).toBeInTheDocument();
+    expect(screen.getByText(user.login)).toBeInTheDocument();
     expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/auth/me', '/api/auth/me']);
   });
 
@@ -150,9 +150,11 @@ describe('регистрация и вход', () => {
   });
 
   it.each([
-    ['/register', 400, 'VALIDATION_ERROR', 'Укажите email; Укажите пароль'],
-    ['/register', 409, 'EMAIL_TAKEN', 'Пользователь с таким email уже зарегистрирован'],
-    ['/login', 401, 'BAD_CREDENTIALS', 'Неверный email или пароль'],
+    ['/register', 400, 'VALIDATION_ERROR', 'Укажите логин'],
+    ['/register', 400, 'VALIDATION_ERROR', 'Логин должен быть не длиннее 255 символов'],
+    ['/register', 400, 'VALIDATION_ERROR', 'Уберите управляющие символы из логина'],
+    ['/register', 409, 'LOGIN_TAKEN', 'Этот логин уже занят'],
+    ['/login', 401, 'BAD_CREDENTIALS', 'Неверный логин или пароль'],
     ['/login', 403, 'CSRF_INVALID', 'Сессия устарела. Обновите страницу и повторите действие'],
     ['/login', 403, 'FORBIDDEN', 'Недостаточно прав для этого действия'],
     ['/login', 404, 'NOT_FOUND', 'Ресурс не найден'],
@@ -167,6 +169,9 @@ describe('регистрация и вход', () => {
       renderAt(path);
       await submit(path === '/login' ? 'Войти' : 'Зарегистрироваться');
       expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      if (path === '/register')
+        expect(screen.getByLabelText('Логин')).toHaveAccessibleErrorMessage(message);
+      else expect(screen.getByLabelText('Пароль')).toHaveAccessibleDescription(message);
       expect(screen.getByRole('button')).toBeEnabled();
       expect(request).toHaveBeenCalledTimes(3);
       expectPrivatePageHidden();
@@ -381,7 +386,7 @@ describe('смена сессии', () => {
       headers: { 'X-XSRF-TOKEN': 'guest', 'Content-Type': 'application/json' },
       body: JSON.stringify(credentials),
     });
-    expect(screen.getByText(user.email)).toBeInTheDocument();
+    expect(screen.getByText(user.login)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Выйти' }));
     expect(await screen.findByRole('heading', { name: 'Вход' })).toBeInTheDocument();
     expectPrivatePageHidden();
@@ -419,14 +424,95 @@ describe('смена сессии', () => {
     expect(alert).toHaveTextContent('HTTP 500');
     expect(alert).not.toHaveTextContent('internal details');
     fireEvent.click(screen.getByRole('link', { name: 'Главная' }));
-    expect(await screen.findByText(/PostgreSQL/)).toBeInTheDocument();
+    expect(await screen.findByText('Допустим.')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Не удалось выйти');
     expect(request).toHaveBeenCalledTimes(4);
-    fireEvent.click(screen.getByRole('link', { name: 'Мои опросы' }));
+    fireEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Мои опросы' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Выйти' }));
     expect(await screen.findByRole('heading', { name: 'Вход' })).toBeInTheDocument();
     expect(expired.bodyUsed).toBe(true);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expectPrivatePageHidden();
   });
+});
+
+it('с главной гость переходит ко входу', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) =>
+    path === '/api/health' ? Response.json({ status: 'UP', database: 'PostgreSQL' }) : guest(),
+  );
+  renderAt('/');
+  fireEvent.click(await screen.findByRole('link', { name: 'Войти' }));
+  expect(await screen.findByRole('heading', { name: 'Вход' })).toBeVisible();
+  expect(screen.getByLabelText('Логин')).toHaveAttribute('type', 'text');
+});
+
+it('привязывает каждую ошибку к своему полю и разрешает исправление', async () => {
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(guest())
+    .mockImplementationOnce(async () => csrf('one'))
+    .mockResolvedValueOnce(
+      Response.json(
+        { code: 'VALIDATION_ERROR', message: 'Укажите логин; Укажите пароль.' },
+        { status: 400 },
+      ),
+    );
+  renderAt('/register');
+  await submit('Зарегистрироваться');
+  expect(await screen.findByText('Укажите логин')).toHaveAttribute('role', 'alert');
+  expect(screen.getByText('Укажите пароль')).toHaveAttribute('role', 'alert');
+  expect(screen.getByLabelText('Пароль')).toHaveAccessibleErrorMessage('Укажите пароль');
+  expect(screen.getByRole('button')).toBeEnabled();
+  fireEvent.change(screen.getByLabelText('Логин'), { target: { value: 'Анна' } });
+  expect(screen.queryByText('Укажите логин')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Пароль')).toHaveAccessibleErrorMessage('Укажите пароль');
+  expect(request).toHaveBeenCalledTimes(3);
+  expectPrivatePageHidden();
+});
+
+it('для длинного пароля показывает одну ошибку и сохраняет всю кириллицу', async () => {
+  const password = 'я'.repeat(80);
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(guest())
+    .mockImplementationOnce(async () => csrf('one'))
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          code: 'VALIDATION_ERROR',
+          message:
+            'Пароль должен содержать от 8 до 72 символов; Пароль слишком длинный: используйте до 36 символов кириллицы или до 72 латинских',
+        },
+        { status: 400 },
+      ),
+    );
+  renderAt('/register');
+  const input = await screen.findByLabelText('Пароль');
+  fireEvent.change(screen.getByLabelText('Логин'), { target: { value: user.login } });
+  fireEvent.change(input, { target: { value: password } });
+  fireEvent.click(screen.getByRole('button', { name: 'Зарегистрироваться' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    /^Сократите пароль до 36 букв кириллицы или 72 латинских\.$/,
+  );
+  expect(input).toHaveValue(password);
+  expect(request.mock.calls[2][1]?.body).toBe(JSON.stringify({ login: user.login, password }));
+  fireEvent.change(input, { target: { value: 'я'.repeat(36) } });
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('регистрирует пользователя без @ и передаёт поле login', async () => {
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(guest())
+    .mockImplementationOnce(async () => csrf('one'))
+    .mockResolvedValueOnce(new Response(null, { status: 201 }));
+  renderAt('/register');
+  const login = await screen.findByLabelText('Логин');
+  fireEvent.change(login, { target: { value: ' Участник-51 ' } });
+  fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: credentials.password } });
+  fireEvent.click(screen.getByRole('button', { name: 'Зарегистрироваться' }));
+  expect(await screen.findByRole('heading', { name: 'Аккаунт создан' })).toBeVisible();
+  expect(request.mock.calls[2][1]?.body).toBe(
+    JSON.stringify({ login: 'Участник-51', password: credentials.password }),
+  );
 });

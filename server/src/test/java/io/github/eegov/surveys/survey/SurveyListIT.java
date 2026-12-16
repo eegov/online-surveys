@@ -213,21 +213,21 @@ class SurveyListIT {
         }
     }
 
-    private long userId(String email) {
-        return jdbcTemplate.queryForObject("select id from users where email = ?", Long.class, email);
+    private long userId(String login) {
+        return jdbcTemplate.queryForObject("select id from users where login = ?", Long.class, login);
     }
 
-    private Browser loggedIn(String email) throws Exception {
-        return loggedInWithId(email, null);
+    private Browser loggedIn(String login) throws Exception {
+        return loggedInWithId(login, null);
     }
 
-    private Browser loggedInWithId(String email, String id) throws Exception {
+    private Browser loggedInWithId(String login, String id) throws Exception {
         Browser browser = new Browser();
         browser.fetchCsrfToken();
-        String credentials = jsonMapper.writeValueAsString(Map.of("email", email, "password", PASSWORD));
+        String credentials = jsonMapper.writeValueAsString(Map.of("login", login, "password", PASSWORD));
         assertThat(browser.post("/api/auth/register", credentials).statusCode()).isEqualTo(HttpStatus.CREATED.value());
         if (id != null) {
-            jdbcTemplate.update("update users set id = ? where email = ?", Long.valueOf(id), email);
+            jdbcTemplate.update("update users set id = ? where login = ?", Long.valueOf(id), login);
         }
         assertThat(browser.post("/api/auth/login", credentials).statusCode()).isEqualTo(HttpStatus.OK.value());
         return browser;
