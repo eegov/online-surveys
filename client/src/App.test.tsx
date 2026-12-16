@@ -150,6 +150,9 @@ describe('регистрация и вход', () => {
   });
 
   it.each([
+    ['/register', 400, 'VALIDATION_ERROR', 'Некорректный email'],
+    ['/register', 409, 'EMAIL_TAKEN', 'Пользователь с таким email уже зарегистрирован'],
+    ['/login', 401, 'BAD_CREDENTIALS', 'Неверный email или пароль'],
     ['/register', 409, 'EMAIL_TAKEN', 'Этот логин уже занят'],
     ['/login', 401, 'BAD_CREDENTIALS', 'Неверный логин или пароль'],
     ['/login', 403, 'CSRF_INVALID', 'Сессия устарела. Обновите страницу и повторите действие'],
@@ -166,6 +169,9 @@ describe('регистрация и вход', () => {
       renderAt(path);
       await submit(path === '/login' ? 'Войти' : 'Зарегистрироваться');
       expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      if (path === '/register')
+        expect(screen.getByLabelText('Логин')).toHaveAccessibleErrorMessage(message);
+      else expect(screen.getByLabelText('Пароль')).toHaveAccessibleDescription(message);
       expect(screen.getByRole('button')).toBeEnabled();
       expect(request).toHaveBeenCalledTimes(3);
       expectPrivatePageHidden();

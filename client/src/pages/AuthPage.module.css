@@ -12,7 +12,7 @@
 }
 
 @media (width <= 28rem) {
-  .form input[type='password'] + .feedback {
+  .feedback {
     min-height: 4.5em;
   }
 }

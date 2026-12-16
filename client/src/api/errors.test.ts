@@ -4,6 +4,12 @@ import { apiErrorMessage, responseError } from './errors';
 describe('ответы API об ошибках', () => {
   it.each([
     [400, 'VALIDATION_ERROR', 'Проверьте введённые данные.'],
+    [400, 'VALIDATION_ERROR', 'Некорректный email'],
+    [400, 'VALIDATION_ERROR', 'Укажите email; Укажите пароль'],
+    [400, 'VALIDATION_ERROR', 'Email должен быть не длиннее 255 символов'],
+    [401, 'BAD_CREDENTIALS', 'Неверный email или пароль.'],
+    [409, 'EMAIL_TAKEN', 'Почта уже занята.'],
+    [409, 'EMAIL_TAKEN', 'Пользователь с таким email уже зарегистрирован'],
     [401, 'UNAUTHORIZED', 'Требуется вход в систему.'],
     [401, 'BAD_CREDENTIALS', 'Неверный логин или пароль.'],
     [403, 'FORBIDDEN', 'Недостаточно прав для этого действия.'],
@@ -19,9 +25,7 @@ describe('ответы API об ошибках', () => {
 
   it.each([
     [400, null],
-    [400, { code: 'VALIDATION_ERROR', message: 'Некорректный email' }],
-    [401, { code: 'BAD_CREDENTIALS', message: 'Неверный email или пароль.' }],
-    [409, { code: 'EMAIL_TAKEN', message: 'Почта уже занята.' }],
+    [400, { code: 'VALIDATION_ERROR', message: 'Укажите email; Ошибка БД на internal-host' }],
     [400, { code: 'VALIDATION_ERROR', message: 42 }],
     [400, { code: 'VALIDATION_ERROR', message: '  ' }],
     [400, { code: 'VALIDATION_ERROR', message: 'NullPointerException' }],

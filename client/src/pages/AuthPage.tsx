@@ -16,7 +16,11 @@ function formErrors(message: string): Errors {
       errors.password ??= 'Введите от 8 до 72 символов.';
     } else if (part === 'Укажите пароль') {
       errors.password = part;
-    } else if (/^(Укажите логин|Логин должен|Уберите управляющие|Этот логин)/.test(part)) {
+    } else if (
+      /^(Укажите логин|Логин должен|Уберите управляющие|Этот логин|Укажите email|Некорректный email|Email должен|Пользователь с таким email|Почта уже занята)/.test(
+        part,
+      )
+    ) {
       errors.email ??= part;
     } else {
       return { form: message };
@@ -58,6 +62,7 @@ function CredentialsFields({
         spellCheck={false}
         aria-invalid={!!errors.email}
         aria-errormessage={errors.email ? 'email-error' : undefined}
+        aria-describedby={errors.form ? 'form-error' : undefined}
         required
         readOnly={pending}
       />
@@ -70,10 +75,14 @@ function CredentialsFields({
         autoComplete={signingUp ? 'new-password' : 'current-password'}
         aria-invalid={!!errors.password}
         aria-errormessage={errors.password ? 'password-error' : undefined}
+        aria-describedby={errors.form ? 'form-error' : undefined}
         required
         readOnly={pending}
       />
-      <FieldError id="password-error" message={errors.password ?? errors.form} />
+      <FieldError
+        id={errors.form ? 'form-error' : 'password-error'}
+        message={errors.password ?? errors.form}
+      />
     </>
   );
 }

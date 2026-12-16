@@ -3,6 +3,7 @@
 // Ctrl+C останавливает сервер и клиент; контейнер базы остаётся (остановка: docker compose down).
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -19,6 +20,16 @@ function runOnce(title, command, cwd) {
     process.exit(result.status ?? 1);
   }
 }
+
+// Не принимаем ответ уже запущенного сервера за готовность нового.
+const portCheck = createServer();
+await new Promise((resolve) => {
+  portCheck.once('error', (error) => {
+    console.error('[dev] порт 8080 недоступен:', error.message);
+    process.exit(1);
+  });
+  portCheck.listen(8080, () => portCheck.close(resolve));
+});
 
 runOnce('PostgreSQL в Docker (docker compose up -d --wait)', 'docker compose up -d --wait', root);
 

@@ -16,6 +16,7 @@ describe('чтение тела ответа после получения за�
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
     await expect(fetchHealth()).rejects.toMatchObject({ status: 503, code: 'INTERNAL_ERROR' });
     expect(read).toHaveBeenCalledTimes(1);
+    await expectDown();
   });
 
   it.each([200, 400, 401, 403, 404, 409])(
@@ -28,6 +29,7 @@ describe('чтение тела ответа после получения за�
       });
       vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream, { status }));
       await expect(fetchHealth()).rejects.toThrow('ERR_CONNECTION_RESET');
+      await expectDown();
     },
   );
 
@@ -36,6 +38,7 @@ describe('чтение тела ответа после получения за�
     async (status) => {
       vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"code":', { status }));
       await expect(fetchHealth()).rejects.toMatchObject({ code: 'UNEXPECTED_RESPONSE' });
+      await expectDown();
     },
   );
 
