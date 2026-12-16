@@ -212,6 +212,53 @@ class PaginationTest(unittest.TestCase):
             gh.pages("/pulls")
 
 
+class GitHubClientTest(unittest.TestCase):
+    def test_http_error_becomes_metrics_error(self):
+        import io
+        import urllib.error
+        from unittest import mock
+
+        error = urllib.error.HTTPError("https://api.github.com/x", 403, "rate limit", {}, io.BytesIO(b""))
+        with mock.patch.object(cm.urllib.request, "urlopen", side_effect=error):
+            with self.assertRaises(cm.MetricsError):
+                cm.GitHub("o/r", "token").get("/pulls")
+
+    def test_ci_runs_take_old_attempts_from_api_and_skip_runs_outside_period(self):
+        def job(start, end):
+            return {"started_at": start, "completed_at": end}
+
+        runs = {"total_count": 3, "workflow_runs": [
+            # Повторён: попытка 2 описана самим запуском, попытка 1 запрашивается отдельно.
+            {"id": 1, "run_attempt": 2, "status": "completed", "conclusion": "success",
+             "created_at": "2026-12-15T22:00:00Z", "updated_at": "2026-12-15T22:10:00Z",
+             "run_started_at": "2026-12-15T22:05:00Z"},
+            # Создан после конца периода.
+            {"id": 2, "run_attempt": 1, "status": "completed", "conclusion": "success",
+             "created_at": "2026-12-16T01:00:00Z", "updated_at": "2026-12-16T01:05:00Z",
+             "run_started_at": "2026-12-16T01:00:00Z"},
+            # Последний раз обновлён до начала периода.
+            {"id": 3, "run_attempt": 1, "status": "completed", "conclusion": "failure",
+             "created_at": "2026-12-15T20:00:00Z", "updated_at": "2026-12-15T20:05:00Z",
+             "run_started_at": "2026-12-15T20:00:00Z"},
+        ]}
+        gh = FakeGitHub([
+            runs,
+            {"run_attempt": 1, "status": "completed", "conclusion": "failure",
+             "run_started_at": "2026-12-15T22:00:00Z"},
+            {"total_count": 1, "jobs": [job("2026-12-15T22:00:10Z", "2026-12-15T22:02:00Z")]},
+            {"total_count": 2, "jobs": [job("2026-12-15T22:00:10Z", "2026-12-15T22:02:00Z"),
+                                        job("2026-12-15T22:05:10Z", "2026-12-15T22:07:00Z")]},
+        ])
+        result = gh.ci_runs(t(B1), t(B2))
+        self.assertEqual(gh.calls[1:], ["/actions/runs/1/attempts/1",
+                                        "/actions/runs/1/attempts/1/jobs?per_page=100&page=1",
+                                        "/actions/runs/1/attempts/2/jobs?per_page=100&page=1"])
+        self.assertEqual(result, [{"id": 1, "attempts": [
+            attempt(1, "failure", "2026-12-15T22:00:00Z", "2026-12-15T22:02:00Z"),
+            attempt(2, "success", "2026-12-15T22:05:00Z", "2026-12-15T22:07:00Z"),
+        ]}])
+
+
 class GitRepoTest(unittest.TestCase):
     """Проверки на временном репозитории."""
 
@@ -292,6 +339,10 @@ class GitRepoTest(unittest.TestCase):
         self.assertEqual(cm.lines_of_code(target, self.dir), {"code": 3, "tests": 0})
         head = self.git("rev-parse", "HEAD")
         self.assertEqual(cm.lines_of_code(head, self.dir), {"code": 3, "tests": 1})
+
+    def test_lines_of_code_of_commit_without_sources_is_zero(self):
+        target = self.commit("README.md", "text\n")
+        self.assertEqual(cm.lines_of_code(target, self.dir), {"code": 0, "tests": 0})
 
     def test_git_metrics_use_explicit_range_without_merges_and_generated_files(self):
         start = self.commit("a.txt", "1\n")

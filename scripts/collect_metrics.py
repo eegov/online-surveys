@@ -180,8 +180,13 @@ def rev_tree(rev: str, cwd: Path = ROOT) -> str:
 
 def lines_of_code(rev: str, cwd: Path = ROOT) -> dict:
     """Непустые строки .java/.ts/.tsx в server/src и client/src, как они лежат в коммите rev."""
-    out = _git("grep", "-c", "-I", "-E", "[^[:space:]]", rev, "--",
-               "server/src/*.java", "client/src/*.ts", "client/src/*.tsx", cwd=cwd)
+    # git grep выходит с кодом 1, если совпадений нет: это ноль строк, а не ошибка.
+    done = subprocess.run(["git", "grep", "-c", "-I", "-E", "[^[:space:]]", rev, "--",
+                           "server/src/*.java", "client/src/*.ts", "client/src/*.tsx"],
+                          cwd=cwd, capture_output=True, text=True, encoding="utf-8")
+    if done.returncode not in (0, 1):
+        raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+    out = done.stdout
     code = tests = 0
     for line in out.splitlines():
         # Формат: <rev>:<путь>:<число строк>
@@ -416,10 +421,11 @@ class GitHub:
             raise MetricsError("список PR содержит повторы: он менялся во время выгрузки, повтори сбор")
         return prs
 
-    def reopened_prs(self) -> list[int]:
+    def reopened_prs(self, until: dt.datetime) -> list[int]:
         events = self.pages("/issues/events")
         return sorted({e["issue"]["number"] for e in events
-                       if e["event"] == "reopened" and "pull_request" in e["issue"]})
+                       if e["event"] == "reopened" and "pull_request" in e["issue"]
+                       and _ts(e["created_at"]) <= until})
 
     def ci_runs(self, since: dt.datetime | None, until: dt.datetime) -> list[dict]:
         runs = self.pages("/actions/workflows/ci.yml/runs", "workflow_runs")
@@ -446,7 +452,7 @@ def github_metrics(gh: GitHub, target_sha: str, target_time: dt.datetime,
     prs = gh.pulls()
     end, end_source = boundary(target_sha, target_time, prs)
     start, start_source = boundary(prev_sha, prev_time, prs) if prev_sha else (None, None)
-    reopened = gh.reopened_prs()
+    reopened = gh.reopened_prs(end)
     return {
         "period_start": _iso(start),
         "period_start_source": start_source,
@@ -548,7 +554,7 @@ def markdown(m: dict) -> str:
             add(f"Время тестов {label}, с", _num(t["time_s"]), tool)
     if m.get("lines_of_code"):
         loc = m["lines_of_code"]
-        add("Строк кода: программа / тесты", f"{loc['code']} / {loc['tests']}", "git ls-files")
+        add("Строк кода: программа / тесты", f"{loc['code']} / {loc['tests']}", "git grep по коммиту")
     g = m.get("git")
     if g:
         add("Коммитов без merge за период", g["commits"], f"git log {_short_range(g['range'])}")
@@ -621,9 +627,9 @@ def main() -> None:
         sys.exit(f"Метрики не собраны: {e}")
     md = markdown(m)
     if args.json:
-        Path(args.json).write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        Path(args.json).write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     if args.md:
-        Path(args.md).write_text(md, encoding="utf-8")
+        Path(args.md).write_text(md, encoding="utf-8", newline="\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if args.summary and summary:
         with open(summary, "a", encoding="utf-8") as f:

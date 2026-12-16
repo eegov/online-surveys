@@ -66,6 +66,7 @@ def verify_provenance(art: Path, commit: str, log: list[str]) -> dict:
         check(len(items) == 1, f"артефакт {name} есть в запуске в одном экземпляре", log)
         a = items[0]
         check(a["workflow_run"]["head_sha"] == commit, f"{name}: head_sha артефакта {commit[:7]}", log)
+        check(a["workflow_run"]["id"] == run["id"], f"{name}: артефакт из запуска {run['id']}", log)
         digest = "sha256:" + sha256(art / f"{name}.zip")
         check(digest == a["digest"], f"{name}.zip совпадает с digest API {a['digest'][:19]}...", log)
         found[name] = {"id": a["id"], "digest": a["digest"], "created_at": a["created_at"]}
@@ -181,7 +182,20 @@ def build(args) -> None:
     out: Path = args.out
     if out.exists() and any(out.iterdir()):
         raise KitError(f"{out} не пуст: комплект не перезаписывается")
-    out.mkdir(parents=True, exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # Комплект собирается рядом и переносится в --out только после всех проверок.
+    stage = Path(tempfile.mkdtemp(prefix=f".{out.name}-", dir=out.parent))
+    try:
+        _build(args, commit, prev_name, prev_commit, stage)
+        if out.exists():
+            out.rmdir()
+        stage.rename(out)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    print(f"{args.version}: комплект в {out}")
+
+
+def _build(args, commit: str, prev_name: str, prev_commit: str, out: Path) -> None:
     log: list[str] = [f"# Проверки комплекта {args.version}, коммит {commit}"]
     art: Path = args.artifacts
     prov = verify_provenance(art, commit, log)
@@ -206,16 +220,16 @@ def build(args) -> None:
     shutil.copyfile(art / "survey-client-dist.zip", out / "survey-client-dist.zip")
     verify_client(out / "survey-client-dist.zip", commit, log)
 
-    (out / "metrics.json").write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (out / "metrics.md").write_text(cm.markdown(m), encoding="utf-8")
+    (out / "metrics.json").write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    (out / "metrics.md").write_text(cm.markdown(m), encoding="utf-8", newline="\n")
     files = ("survey-server.jar", "survey-client-dist.zip", "metrics.json", "metrics.md")
     sums = {f: sha256(out / f) for f in files}
     intro = args.intro.read_text(encoding="utf-8") if args.intro else ""
-    (out / "RELEASE-NOTES.md").write_text(notes(args.version, intro, m, prov, sums), encoding="utf-8")
+    (out / "RELEASE-NOTES.md").write_text(notes(args.version, intro, m, prov, sums), encoding="utf-8", newline="\n")
     sums["RELEASE-NOTES.md"] = sha256(out / "RELEASE-NOTES.md")
-    (out / "SHA256SUMS").write_text("".join(f"{h}  {f}\n" for f, h in sums.items()), encoding="utf-8")
-    (out / "CHECKS.log").write_text("\n".join(log) + "\n", encoding="utf-8")
-    print(f"{args.version}: {len(log) - 1} проверок пройдено, комплект в {out}")
+    (out / "SHA256SUMS").write_text("".join(f"{h}  {f}\n" for f, h in sums.items()), encoding="utf-8", newline="\n")
+    (out / "CHECKS.log").write_text("\n".join(log) + "\n", encoding="utf-8", newline="\n")
+    print(f"{args.version}: {len(log) - 1} проверок пройдено")
 
 
 def main() -> None:
