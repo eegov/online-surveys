@@ -23,6 +23,7 @@ describe('список опросов автора', () => {
     expect(
       within(table).getByRole('columnheader', { name: 'Завершённые прохождения' }),
     ).toBeVisible();
+    expect(within(table).getByRole('columnheader', { name: 'Действия' })).toBeVisible();
     expect(within(table).getAllByRole('rowheader')).toHaveLength(3);
     for (const [index, status] of ['Черновик', 'Опубликован', 'Закрыт'].entries()) {
       const survey = surveys[index];
@@ -30,6 +31,12 @@ describe('список опросов автора', () => {
         name: `${survey.title} ${status} ${survey.completedCount} Результаты опроса «${survey.title}»`,
       });
       expect(within(row).getByRole('rowheader')).toHaveTextContent(survey.title);
+      const [, count, actions] = within(row).getAllByRole('cell');
+      expect(count).toHaveAccessibleName(String(survey.completedCount));
+      expect(within(actions).getByRole('link')).toHaveAttribute(
+        'href',
+        '/surveys/' + survey.id + '/results',
+      );
     }
     expect(fetch).not.toHaveBeenCalled();
   });
