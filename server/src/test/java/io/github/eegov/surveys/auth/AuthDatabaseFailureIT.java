@@ -46,7 +46,7 @@ class AuthDatabaseFailureIT {
 
     /** Текст причины, который не должен попасть в ответ клиенту. */
     private static final String INTERNAL_DETAIL = "Connection to db-host:5432 refused";
-    private static final String EMAIL = "user@example.com";
+    private static final String LOGIN = "user@example.com";
     private static final ErrorResponse INTERNAL_ERROR =
             new ErrorResponse("INTERNAL_ERROR", "Внутренняя ошибка сервера. Повторите попытку позже");
 
@@ -68,7 +68,7 @@ class AuthDatabaseFailureIT {
 
     @Test
     void databaseFailureDuringLoginIsServerErrorWithoutDetails() throws Exception {
-        when(users.findByEmailIgnoreCase(anyString()))
+        when(users.findByLoginIgnoreCase(anyString()))
                 .thenThrow(new DataAccessResourceFailureException(INTERNAL_DETAIL));
 
         assertInternalError(login());
@@ -76,7 +76,7 @@ class AuthDatabaseFailureIT {
 
     @Test
     void databaseFailureDuringRegistrationLookupIsServerErrorWithoutDetails() throws Exception {
-        when(users.findByEmailIgnoreCase(anyString()))
+        when(users.findByLoginIgnoreCase(anyString()))
                 .thenThrow(new DataAccessResourceFailureException(INTERNAL_DETAIL));
 
         assertInternalError(register());
@@ -85,30 +85,30 @@ class AuthDatabaseFailureIT {
     @Test
     void unavailableTransactionDuringRegistrationIsServerErrorWithoutDetails() throws Exception {
         // Так отвечает JpaTransactionManager, когда не может получить соединение с базой.
-        when(users.findByEmailIgnoreCase(anyString())).thenReturn(Optional.empty());
+        when(users.findByLoginIgnoreCase(anyString())).thenReturn(Optional.empty());
         when(users.saveAndFlush(any())).thenThrow(new CannotCreateTransactionException(INTERNAL_DETAIL));
 
         assertInternalError(register());
     }
 
     @Test
-    void integrityViolationForTakenEmailIsConflict() throws Exception {
-        // Параллельная регистрация: при проверке адрес свободен, при записи его уже занял другой запрос.
-        when(users.findByEmailIgnoreCase(anyString()))
-                .thenReturn(Optional.empty(), Optional.of(new User(EMAIL, "{bcrypt}hash")));
+    void integrityViolationForTakenLoginIsConflict() throws Exception {
+        // Параллельная регистрация: при проверке логин свободен, при записи его уже занял другой запрос.
+        when(users.findByLoginIgnoreCase(anyString()))
+                .thenReturn(Optional.empty(), Optional.of(new User(LOGIN, "{bcrypt}hash")));
         when(users.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException(INTERNAL_DETAIL));
 
         HttpResponse<String> response = register();
 
         assertThat(response.statusCode()).isEqualTo(HTTP_CONFLICT);
         assertThat(jsonMapper.readValue(response.body(), ErrorResponse.class))
-                .isEqualTo(new ErrorResponse("EMAIL_TAKEN", "Пользователь с таким email уже зарегистрирован"));
+                .isEqualTo(new ErrorResponse("LOGIN_TAKEN", "Этот логин уже занят"));
     }
 
     @Test
-    void integrityViolationWithFreeEmailIsServerErrorWithoutDetails() throws Exception {
-        // Нарушение другого ограничения: адрес по-прежнему свободен, это не дубль.
-        when(users.findByEmailIgnoreCase(anyString())).thenReturn(Optional.empty());
+    void integrityViolationWithFreeLoginIsServerErrorWithoutDetails() throws Exception {
+        // Нарушение другого ограничения: логин по-прежнему свободен, это не дубль.
+        when(users.findByLoginIgnoreCase(anyString())).thenReturn(Optional.empty());
         when(users.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException(INTERNAL_DETAIL));
 
         assertInternalError(register());
@@ -116,13 +116,13 @@ class AuthDatabaseFailureIT {
 
     @Test
     void unknownUserIsStillUnauthorized() throws Exception {
-        when(users.findByEmailIgnoreCase(anyString())).thenReturn(Optional.empty());
+        when(users.findByLoginIgnoreCase(anyString())).thenReturn(Optional.empty());
 
         HttpResponse<String> response = login();
 
         assertThat(response.statusCode()).isEqualTo(HTTP_UNAUTHORIZED);
         assertThat(jsonMapper.readValue(response.body(), ErrorResponse.class))
-                .isEqualTo(new ErrorResponse("BAD_CREDENTIALS", "Неверный email или пароль"));
+                .isEqualTo(new ErrorResponse("BAD_CREDENTIALS", "Неверный логин или пароль"));
     }
 
     private void assertInternalError(HttpResponse<String> response) {
@@ -147,7 +147,7 @@ class AuthDatabaseFailureIT {
                 .filter(cookie -> cookie.getName().equals("XSRF-TOKEN"))
                 .map(HttpCookie::getValue).findFirst().orElseThrow();
 
-        String body = jsonMapper.writeValueAsString(Map.of("email", EMAIL, "password", "password1"));
+        String body = jsonMapper.writeValueAsString(Map.of("login", LOGIN, "password", "password1"));
         HttpRequest request = HttpRequest.newBuilder(uri(path))
                 .header("Content-Type", "application/json")
                 .header("X-XSRF-TOKEN", token)

@@ -109,11 +109,11 @@ function expectError(response, status, code, step) {
 
 function expectUser(json, user, step) {
   if (
-    json?.email !== user.email ||
+    json?.login !== user.login ||
     !Number.isInteger(json?.id) ||
     (user.id !== undefined && json.id !== user.id)
   ) {
-    throw new Error(`${step}: ответ не совпадает с автором ${user.email}`);
+    throw new Error(`${step}: ответ не совпадает с автором ${user.login}`);
   }
   return json.id;
 }
@@ -123,7 +123,7 @@ async function checkCsrfIsRequired() {
   expect(await browser.get('/api/auth/csrf'), 204, 'csrf: GET /api/auth/csrf');
   if (!browser.cookie('XSRF-TOKEN')) throw new Error('csrf: нет cookie XSRF-TOKEN');
   const credentials = {
-    email: `csrf-${run}@example.test`,
+    login: `csrf-${run}`,
     password: randomBytes(24).toString('base64url'),
   };
   const response = await browser.post('/api/auth/register', credentials, { csrf: false });
@@ -135,10 +135,10 @@ async function checkCsrfIsRequired() {
 async function checkAuthor(label) {
   // 32 символа ASCII: в пределах 8-72 символов и 72 байт BCrypt.
   const user = {
-    email: `${label}-${run}@example.test`,
+    login: `${label}-${run}`,
     password: randomBytes(24).toString('base64url'),
   };
-  const credentials = { email: user.email, password: user.password };
+  const credentials = { login: user.login, password: user.password };
   const browser = new Browser();
   const step = (name) => `${label}: ${name}`;
 
@@ -188,7 +188,7 @@ async function checkAuthor(label) {
   );
 
   console.log(
-    `auth: ${user.email} id ${user.id}: /me без входа 401, регистрация 201, вход 200, /me 200, ` +
+    `auth: ${user.login} id ${user.id}: /me без входа 401, регистрация 201, вход 200, /me 200, ` +
       'выход 204, /me 401, повторный вход 200, /me 200',
   );
   return { user, browser };
@@ -205,9 +205,9 @@ try {
   // Каждая сессия по-прежнему принадлежит своему автору.
   for (const { user, browser } of [first, second]) {
     expectUser(
-      expect(await browser.get('/api/auth/me'), 200, `${user.email}: /me`),
+      expect(await browser.get('/api/auth/me'), 200, `${user.login}: /me`),
       user,
-      `${user.email}: /me`,
+      `${user.login}: /me`,
     );
   }
   console.log('auth: OK, два автора с разными id и разными сессиями');

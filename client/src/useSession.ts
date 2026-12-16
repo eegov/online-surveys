@@ -55,7 +55,7 @@ function useTabReturn(
 
 /** Тот же аккаунт сохраняет объект пользователя и ключ страницы, другой даёт новую сессию. */
 function confirmAccount(prev: Session, user: User): Session {
-  return prev.kind === 'authenticated' && prev.user.id === user.id && prev.user.email === user.email
+  return prev.kind === 'authenticated' && prev.user.id === user.id && prev.user.login === user.login
     ? { kind: 'authenticated', user: prev.user, rechecked: prev.rechecked }
     : { kind: 'authenticated', user };
 }

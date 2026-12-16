@@ -442,14 +442,14 @@ class RespondentSubmissionIT {
                     .isEqualTo(HttpStatus.NO_CONTENT.value());
         }
 
-        long signIn(String email, boolean register) throws IOException, InterruptedException {
-            String credentials = jsonMapper.writeValueAsString(Map.of("email", email, "password", PASSWORD));
+        long signIn(String login, boolean register) throws IOException, InterruptedException {
+            String credentials = jsonMapper.writeValueAsString(Map.of("login", login, "password", PASSWORD));
             if (register) {
                 assertThat(post("/api/auth/register", credentials).statusCode()).isEqualTo(HttpStatus.CREATED.value());
             }
-            HttpResponse<String> login = post("/api/auth/login", credentials);
-            assertThat(login.statusCode()).isEqualTo(HttpStatus.OK.value());
-            return jsonMapper.readTree(login.body()).get("id").asLong();
+            HttpResponse<String> loginResponse = post("/api/auth/login", credentials);
+            assertThat(loginResponse.statusCode()).isEqualTo(HttpStatus.OK.value());
+            return jsonMapper.readTree(loginResponse.body()).get("id").asLong();
         }
 
         String open(long surveyId, String route) throws IOException, InterruptedException {

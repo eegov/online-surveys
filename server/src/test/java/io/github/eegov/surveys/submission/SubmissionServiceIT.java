@@ -73,7 +73,7 @@ class SubmissionServiceIT {
 
     @BeforeEach
     void prepareForm() {
-        author = insert("insert into users (email, password_hash) values (?, 'hash')", UUID.randomUUID() + "@test");
+        author = insert("insert into users (login, password_hash) values (?, 'hash')", UUID.randomUUID() + "@test");
         survey = createSurvey();
         text = insert("insert into question (survey_id, position, type, text) values (?, 3, 'TEXT', 'Почему?')",
                 survey);

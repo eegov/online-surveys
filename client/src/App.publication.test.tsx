@@ -60,7 +60,7 @@ async function setup(
   const status = vi.fn<() => Promise<Response>>().mockResolvedValueOnce(initial);
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) => {
     if (path === '/api/surveys') return Response.json([]);
-    if (path === '/api/auth/me') return Response.json({ id: 1, email: 'one@example.org' });
+    if (path === '/api/auth/me') return Response.json({ id: 1, login: 'one@example.org' });
     if (path === '/api/auth/csrf') return new Response(null, { status: 204 });
     if (path === '/api/surveys/42')
       return Response.json({ id: 42, title: 'Тема', description: null, attemptLimit: 2 });

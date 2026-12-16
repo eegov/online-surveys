@@ -1,35 +1,29 @@
 package io.github.eegov.surveys.auth;
 
 import jakarta.validation.constraints.AssertTrue;
-import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 /**
  * Данные регистрации.
  *
- * @param email    адрес, уникальный без учёта регистра
+ * @param login    логин, уникальный без учёта регистра
  * @param password пароль от 8 до 72 символов
  */
 public record RegisterRequest(
-        @NotBlank(message = "Укажите email")
-        @Email(message = "Некорректный email")
-        @Size(max = RegisterRequest.EMAIL_MAX_LENGTH, message = "Email должен быть не длиннее 255 символов")
-        String email,
+        @LoginName String login,
 
         @NotBlank(message = "Укажите пароль")
         @Size(min = RegisterRequest.PASSWORD_MIN_LENGTH, max = RegisterRequest.PASSWORD_MAX_LENGTH,
                 message = "Пароль должен содержать от 8 до 72 символов")
         String password) {
 
-    /** Длина столбца users.email. */
-    static final int EMAIL_MAX_LENGTH = 255;
     static final int PASSWORD_MIN_LENGTH = 8;
     static final int PASSWORD_MAX_LENGTH = 72;
 
-    /** Пробелы по краям email отбрасываются, как при входе. */
+    /** Проверяем длину логина после нормализации, как при записи в БД. */
     public RegisterRequest {
-        email = email == null ? null : email.trim();
+        login = login == null ? null : AuthService.normalizeLogin(login);
     }
 
     /**

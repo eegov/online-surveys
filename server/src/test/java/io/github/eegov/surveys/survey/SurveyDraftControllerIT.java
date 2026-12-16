@@ -141,8 +141,8 @@ class SurveyDraftControllerIT {
     void authorIdInRequestBodyIsIgnoredAndTakenFromSession() throws Exception {
         Browser alice = registeredAndLoggedIn(ALICE);
         registeredAndLoggedIn(BOB);
-        Long aliceId = users.findByEmail(ALICE).orElseThrow().getId();
-        Long bobId = users.findByEmail(BOB).orElseThrow().getId();
+        Long aliceId = users.findByLogin(ALICE).orElseThrow().getId();
+        Long bobId = users.findByLogin(BOB).orElseThrow().getId();
 
         String spoofedCreate = jsonMapper.writeValueAsString(
                 Map.of("title", "Опрос Алисы", "description", "Текст", "authorId", bobId));
@@ -400,8 +400,8 @@ class SurveyDraftControllerIT {
         assertThat(read(alice.get("/api/surveys/" + draft.id()), SurveyDraft.class)).isEqualTo(draft);
     }
 
-    private Long createSurveyWithStatus(String authorEmail, String title, SurveyStatus status) {
-        User author = users.findByEmail(authorEmail).orElseThrow();
+    private Long createSurveyWithStatus(String authorLogin, String title, SurveyStatus status) {
+        User author = users.findByLogin(authorLogin).orElseThrow();
         Survey survey = new Survey(author, title);
         survey.setStatus(status);
         if (status != SurveyStatus.DRAFT) {
@@ -416,13 +416,13 @@ class SurveyDraftControllerIT {
         return jdbcTemplate.queryForObject(sql, Long.class);
     }
 
-    private Browser registeredAndLoggedIn(String email) throws Exception {
+    private Browser registeredAndLoggedIn(String login) throws Exception {
         Browser browser = new Browser();
         browser.fetchCsrfToken();
-        String credentials = jsonMapper.writeValueAsString(Map.of("email", email, "password", PASSWORD));
+        String credentials = jsonMapper.writeValueAsString(Map.of("login", login, "password", PASSWORD));
         assertThat(browser.post("/api/auth/register", credentials).statusCode()).isEqualTo(HTTP_CREATED);
         assertThat(browser.post("/api/auth/login", credentials).statusCode()).isEqualTo(HTTP_OK);
-        browser.expectedIds = List.of(users.findByEmail(email).orElseThrow().getId().toString());
+        browser.expectedIds = List.of(users.findByLogin(login).orElseThrow().getId().toString());
         return browser;
     }
 

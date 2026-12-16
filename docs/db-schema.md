@@ -1,6 +1,6 @@
 # Схема базы данных
 
-Схема создаётся миграцией Flyway [V1__create_schema.sql](../server/src/main/resources/db/migration/V1__create_schema.sql).
+Схему создают миграции Flyway. V3 переименовывает столбец логина и индекс с сохранением данных.
 Hibernate работает в режиме `ddl-auto: validate`: при запуске он сверяет сущности JPA со схемой и не меняет её.
 
 ```mermaid
@@ -16,7 +16,7 @@ erDiagram
 
     users {
         bigint id PK
-        varchar email UK
+        varchar login UK
         varchar password_hash
         timestamptz created_at
     }
@@ -81,7 +81,7 @@ erDiagram
   В ответе заполнен вариант, текст или оба.
 - Выбранный в ответе вариант принадлежит вопросу этого ответа: составной внешний ключ
   `(option_id, question_id)` ссылается на `answer_option (id, question_id)`.
-- Email уникален без учёта регистра (уникальный индекс по `lower(email)`).
+- Логин уникален без учёта регистра (уникальный индекс по `lower(login)`).
 - Ключ респондента (`respondent_key`) выбран исследованием ONL-2: в открытом режиме это случайный UUID
   из HttpOnly-cookie, в режиме «только для авторизованных» идентификатор учётной записи.
   Индекс `ix_submission_survey_respondent (survey_id, respondent_key)` ускоряет подсчёт прохождений респондента

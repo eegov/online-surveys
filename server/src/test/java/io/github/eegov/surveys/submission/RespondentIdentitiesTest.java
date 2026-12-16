@@ -95,8 +95,8 @@ class RespondentIdentitiesTest {
         return survey;
     }
 
-    private static AuthUser authUser(long id, String email) {
-        User user = new User(email, "hash");
+    private static AuthUser authUser(long id, String login) {
+        User user = new User(login, "hash");
         ReflectionTestUtils.setField(user, "id", id);
         try {
             return ReflectionUtils.accessibleConstructor(AuthUser.class, User.class).newInstance(user);

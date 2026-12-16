@@ -10,9 +10,9 @@ import org.springframework.data.repository.query.Param;
  */
 public interface UserRepository extends JpaRepository<User, Long> {
 
-    Optional<User> findByEmail(String email);
+    Optional<User> findByLogin(String login);
 
-    /** Поиск без учёта регистра: то же выражение {@code lower(email)}, что в уникальном индексе схемы. */
-    @Query("select u from User u where lower(u.email) = lower(:email)")
-    Optional<User> findByEmailIgnoreCase(@Param("email") String email);
+    /** Поиск без учёта регистра: то же выражение {@code lower(login)}, что в уникальном индексе схемы. */
+    @Query("select u from User u where lower(u.login) = lower(:login)")
+    Optional<User> findByLoginIgnoreCase(@Param("login") String login);
 }
