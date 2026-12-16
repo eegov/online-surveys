@@ -7,11 +7,14 @@
     "verify": "npm run verify:server && npm run verify:client",
     "verify:server": "node scripts/verify.mjs server",
     "verify:client": "node scripts/verify.mjs client",
-    "prepare": "husky"
+    "prepare": "husky",
+    "e2e": "node e2e/run.mjs",
+    "e2e:demo": "node e2e/run.mjs --demo"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
+    "@playwright/test": "1.66.0",
     "husky": "^9.1.7"
   }
 }
