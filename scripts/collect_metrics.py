@@ -559,10 +559,14 @@ def markdown(m: dict) -> str:
     if g:
         add("Коммитов без merge за период", g["commits"], f"git log {_short_range(g['range'])}")
         if g.get("commits"):
-            add("Частота коммитов, в неделю", _num(g["commits_per_week"]), "git log")
+            add("Частота коммитов, в неделю", _num(g["commits_per_week"]),
+                "git log: коммиты / max(1 неделя, от первого до последнего коммита)")
             add("Размер коммита: среднее / медиана, строк",
                 f"{_num(g['commit_size_avg'])} / {_num(g['commit_size_median'])}", "git log")
     gh = m.get("github")
+    if gh and gh.get("period_start"):
+        hours = (_ts(gh["period_end"]) - _ts(gh["period_start"])).total_seconds() / 3600
+        add("Длительность периода, ч", _num(round(hours, 1)), "границы периода")
     if gh:
         other = sum(gh["ci_runs_other"].values())
         add("Доля успешных запусков CI, %", _num(gh["ci_success_rate"]) if gh["ci_success_rate"] is not None else "нет данных",
