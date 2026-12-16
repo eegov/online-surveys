@@ -4,6 +4,7 @@ import io.github.eegov.surveys.statistics.SurveyResults.ChoiceResult;
 import io.github.eegov.surveys.statistics.SurveyResults.PercentageBase;
 import io.github.eegov.surveys.statistics.SurveyResults.QuestionResult;
 import io.github.eegov.surveys.statistics.SurveyResults.TextResult;
+import io.github.eegov.surveys.survey.AccessMode;
 import io.github.eegov.surveys.survey.QuestionType;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -28,15 +29,18 @@ public class SurveyStatisticsService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Optional<SurveyResults> get(long authenticatedUserId, long surveyId) {
         return jdbc.query("""
-                select s.title, count(p.id) as completed
+                select s.title, s.access_mode, count(p.id) as completed,
+                       count(distinct p.respondent_key) as respondents
                 from survey s
                 left join submission p on p.survey_id = s.id and not p.is_test
                 where s.id = ? and s.author_id = ?
                 group by s.id
-                """, (rs, row) -> new Header(rs.getString("title"), rs.getLong("completed")),
+                """, (rs, row) -> new Header(rs.getString("title"), rs.getLong("completed"),
+                        SurveyResults.Reach.of(rs.getLong("completed"), rs.getLong("respondents"),
+                                AccessMode.valueOf(rs.getString("access_mode")))),
                 surveyId, authenticatedUserId)
                 .stream().findFirst()
-                .map(header -> new SurveyResults(header.title(), header.completed(),
+                .map(header -> new SurveyResults(header.title(), header.completed(), header.reach(),
                         questions(surveyId, header.completed())));
     }
 
@@ -91,7 +95,7 @@ public class SurveyStatisticsService {
         return text;
     }
 
-    private record Header(String title, long completed) {
+    private record Header(String title, long completed, SurveyResults.Reach reach) {
     }
 
     private record Question(long id, String text, QuestionType type, boolean allowOther, Distribution distribution) {

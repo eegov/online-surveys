@@ -2,7 +2,10 @@ package io.github.eegov.surveys.submission;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.eegov.surveys.statistics.SurveyResults.Reach;
+import io.github.eegov.surveys.statistics.SurveyStatisticsService;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.HttpCookie;
@@ -54,6 +57,9 @@ class PublicSurveyIT {
     private static final String TITLE = "Название-опроса";
     private static final String AUTHOR = "author@example.com";
     private static final int PARALLEL = 6;
+    private static final long REACH_SUBMISSIONS = 11;
+    private static final long REACH_RESPONDENTS = 7;
+    private static final int REPEATING_BROWSER_PASSES = 4;
     private static final MutableClock CLOCK = new MutableClock();
 
     @Container
@@ -68,6 +74,9 @@ class PublicSurveyIT {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private SurveyStatisticsService statistics;
 
     private long author;
 
@@ -99,6 +108,45 @@ class PublicSurveyIT {
         assertThat(lostAndRetried.body()).isEqualTo(accepted.body());
         assertError(guest.submit(survey, key, NO), HttpStatus.CONFLICT, "ANSWERS_ALREADY_SUBMITTED");
         assertThat(rows()).isOne();
+    }
+
+    @Test
+    void reachCountsRepeatsPerBrowserLabelAndAccountAndExcludesTestSubmissions() throws Exception {
+        String open = survey("OPEN", null);
+        // 4 + 2 + 1 × 5 = 11 прохождений от 7 меток браузера, повторных 4.
+        int[] passesPerBrowser = {REPEATING_BROWSER_PASSES, 2, 1, 1, 1, 1, 1};
+        for (int passes : passesPerBrowser) {
+            Browser guest = new Browser();
+            for (int i = 0; i < passes; i++) {
+                assertThat(guest.pass(open, i % 2 == 0 ? YES : NO).statusCode()).isEqualTo(HttpStatus.OK.value());
+            }
+        }
+        long openId = surveyId(open);
+        jdbc.update("insert into submission (survey_id, respondent_key, user_id, is_test) values"
+                + " (?, 'test:' || ?, ?, true), (?, 'test:' || ?, ?, true)", openId, author, author, openId, author,
+                author);
+        Reach openReach = statistics.get(author, openId).orElseThrow().reach();
+        System.out.printf("evidence: reach OPEN rows=%d completed=%d %s%n", rows(),
+                statistics.get(author, openId).orElseThrow().completedCount(), openReach);
+        assertThat(statistics.get(author, openId).orElseThrow().completedCount()).isEqualTo(REACH_SUBMISSIONS);
+        assertThat(openReach).isEqualTo(
+                new Reach(REACH_RESPONDENTS, new BigDecimal("1.57"), new BigDecimal("36.36"), true));
+
+        String closed = survey("AUTHENTICATED", null);
+        Browser laptop = new Browser();
+        laptop.signIn("reach-one@example.test");
+        Browser phone = new Browser();
+        phone.signIn("reach-one@example.test");
+        Browser other = new Browser();
+        other.signIn("reach-two@example.test");
+        for (Browser browser : List.of(laptop, laptop, phone, other)) {
+            assertThat(browser.pass(closed, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
+        }
+        Reach closedReach = statistics.get(author, surveyId(closed)).orElseThrow().reach();
+        System.out.printf("evidence: reach AUTHENTICATED %s%n", closedReach);
+        assertThat(closedReach).isEqualTo(new Reach(2, new BigDecimal("2.00"), new BigDecimal("50.00"), false));
+        assertThat(statistics.get(author, surveyId(survey("OPEN", null))).orElseThrow().reach())
+                .isEqualTo(new Reach(0, null, null, true));
     }
 
     @Test
@@ -345,6 +393,10 @@ class PublicSurveyIT {
         assertThat(jsonMapper.readTree(response.body()).get("code").asString()).isEqualTo(code);
         assertThat(response.body()).doesNotContain(QUESTION, YES, NO, TITLE, AUTHOR);
         System.out.printf("evidence: %s %s%n", response.statusCode(), code);
+    }
+
+    private long surveyId(String publicId) {
+        return jdbc.queryForObject("select id from survey where public_id = ?", Long.class, publicId);
     }
 
     private int rows() {

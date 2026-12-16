@@ -17,9 +17,16 @@ const choice = {
     { kind: 'OTHER', text: 'Другое', optionId: null, count: 1, percentage: 25 },
   ],
 };
+const reach = {
+  uniqueRespondents: 3,
+  averagePerRespondent: 1.33,
+  repeatPercentage: 25,
+  respondentsEstimated: true,
+};
 const data = {
   title: 'Книги',
   completedCount: 4,
+  reach,
   questions: [choice, { id: 2, text: 'Почему?', type: 'TEXT', answers: ['Ответ автора'] }],
 };
 const path = '/surveys/42/results';
@@ -45,6 +52,9 @@ it('показывает результаты автора по точному I
   const fetch = request().mockResolvedValueOnce(Response.json(data)).mockResolvedValueOnce(me());
   open('/surveys/9223372036854775807/results');
   expect(await screen.findByText('2 пропуска')).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Показатели охвата' })).toHaveTextContent(
+    'Уникальных респондентов: 3',
+  );
   expect(screen.getByText('Свой вариант')).toBeVisible();
   expect(screen.getByText('Ответ автора')).toBeVisible();
   expect(fetch).toHaveBeenNthCalledWith(2, '/api/surveys/9223372036854775807/results', {
@@ -160,6 +170,45 @@ it.each(
   open();
   expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось');
   hidden();
+});
+
+it.each([
+  { reach: undefined },
+  { reach: { ...reach, respondentsEstimated: 'да' } },
+  { reach: { ...reach, uniqueRespondents: 5 } },
+  { reach: { ...reach, uniqueRespondents: 0 } },
+  { reach: { ...reach, uniqueRespondents: 1.5 } },
+  { reach: { ...reach, averagePerRespondent: null } },
+  { reach: { ...reach, averagePerRespondent: 0.5 } },
+  { reach: { ...reach, averagePerRespondent: 5 } },
+  { reach: { ...reach, repeatPercentage: '25' } },
+  { reach: { ...reach, repeatPercentage: -1 } },
+  { reach: { ...reach, repeatPercentage: 100.01 } },
+  { completedCount: 0, reach: { ...reach, uniqueRespondents: 0 } },
+  {
+    completedCount: 0,
+    reach: { ...reach, uniqueRespondents: 1, averagePerRespondent: null, repeatPercentage: null },
+  },
+])('отклоняет несогласованные показатели охвата #%#', async (broken) => {
+  // Контрольный /me успешен: без проверки показателей результаты были бы показаны.
+  request()
+    .mockResolvedValueOnce(Response.json({ ...data, ...broken }))
+    .mockResolvedValueOnce(me());
+  open();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось');
+  hidden();
+});
+
+it('принимает пустую выборку без среднего и доли повторных', async () => {
+  const empty = { uniqueRespondents: 0, averagePerRespondent: null, repeatPercentage: null };
+  request()
+    .mockResolvedValueOnce(
+      Response.json({ ...data, completedCount: 0, reach: { ...reach, ...empty } }),
+    )
+    .mockResolvedValueOnce(me());
+  open();
+  expect(await screen.findByText('Этот опрос пока никто не прошёл.')).toBeVisible();
+  expect(document.body).not.toHaveTextContent('NaN');
 });
 
 const changed = () =>

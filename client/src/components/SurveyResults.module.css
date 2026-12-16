@@ -37,6 +37,14 @@
   border-top: 1px solid #d0d7de;
 }
 
+.reach p {
+  margin: 0 0 4px;
+}
+
+.reach {
+  margin-bottom: 12px;
+}
+
 .basis {
   font-size: 0.9375rem;
   color: #4b5560;

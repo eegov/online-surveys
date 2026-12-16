@@ -5,6 +5,12 @@ import { SurveyResults, type SurveyResultsData, type SurveyResultsProps } from '
 const results: SurveyResultsData = {
   title: 'Книжная полка',
   completedCount: 3,
+  reach: {
+    uniqueRespondents: 2,
+    averagePerRespondent: 1.5,
+    repeatPercentage: 33.33,
+    respondentsEstimated: true,
+  },
   questions: [
     {
       id: 15,
@@ -43,11 +49,68 @@ function ready(data: SurveyResultsData = results) {
   return render(<SurveyResults status="ready" data={data} />);
 }
 
+function reach() {
+  return screen.getByRole('region', { name: 'Показатели охвата' });
+}
+
+describe('Показатели охвата', () => {
+  const sample = {
+    ...results,
+    completedCount: 11,
+    reach: {
+      uniqueRespondents: 7,
+      averagePerRespondent: 1.57,
+      repeatPercentage: 36.36,
+      respondentsEstimated: true,
+    },
+  };
+
+  it('показывает четыре показателя и пояснение для открытого опроса', () => {
+    ready(sample);
+    expect(reach()).toHaveTextContent('Завершённых прохождений: 11');
+    expect(reach()).toHaveTextContent('Уникальных респондентов: 7');
+    expect(reach()).toHaveTextContent('Среднее число прохождений на одного респондента: 1,57');
+    expect(reach()).toHaveTextContent('Доля повторных прохождений: 36,36 %');
+    expect(reach()).toHaveTextContent('оценка сверху');
+  });
+
+  it('для опроса со входом показывает показатели без пояснения об оценке', () => {
+    ready({ ...sample, reach: { ...sample.reach, respondentsEstimated: false } });
+    expect(reach()).toHaveTextContent('Уникальных респондентов: 7');
+    expect(reach()).not.toHaveTextContent('оценка сверху');
+  });
+
+  it('без значения среднего и доли показывает прочерк, а не NaN', () => {
+    ready({
+      ...sample,
+      reach: { ...sample.reach, averagePerRespondent: null, repeatPercentage: null },
+    });
+    expect(reach()).toHaveTextContent('на одного респондента: —');
+    expect(reach()).toHaveTextContent('Доля повторных прохождений: — %');
+    expect(reach()).not.toHaveTextContent('NaN');
+  });
+
+  it('без прохождений не показывает блок охвата', () => {
+    ready({
+      ...results,
+      completedCount: 0,
+      reach: {
+        uniqueRespondents: 0,
+        averagePerRespondent: null,
+        repeatPercentage: null,
+        respondentsEstimated: true,
+      },
+    });
+    expect(screen.queryByRole('region', { name: 'Показатели охвата' })).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('NaN');
+  });
+});
+
 describe('Распределения и ответы', () => {
   it('показывает завершённые прохождения и вопросы в исходном порядке', () => {
     ready();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(results.title);
-    expect(screen.getByText('3 прохождения')).toBeInTheDocument();
+    expect(reach()).toHaveTextContent('Завершённых прохождений: 3');
     expect(screen.getAllByRole('heading', { level: 2 }).map((title) => title.textContent)).toEqual([
       '1. Что читаете?',
       '2. Сколько раз в неделю?',
@@ -112,6 +175,7 @@ describe('Пропуски', () => {
     const { container } = ready({
       title: 'Встреча',
       completedCount: count + 2,
+      reach: results.reach,
       questions: [
         {
           id: 8,
@@ -155,6 +219,12 @@ describe('Смена опроса', () => {
         data={{
           title: 'Другой опрос',
           completedCount: 1,
+          reach: {
+            uniqueRespondents: 1,
+            averagePerRespondent: 1,
+            repeatPercentage: 0,
+            respondentsEstimated: false,
+          },
           questions: [
             {
               id: 15,
@@ -169,7 +239,8 @@ describe('Смена опроса', () => {
         }}
       />,
     );
-    expect(screen.getByText('1 прохождение')).toBeInTheDocument();
+    expect(reach()).toHaveTextContent('Завершённых прохождений: 1');
+    expect(reach()).not.toHaveTextContent('оценка сверху');
     expect(screen.getByRole('term')).toHaveTextContent('Да');
     expect(screen.getByRole('definition')).toHaveTextContent('100 %');
     expect(screen.queryByText('Повести')).not.toBeInTheDocument();
@@ -201,7 +272,7 @@ describe('Пустые данные и доступ', () => {
         },
       ],
     });
-    expect(screen.getByText('12 прохождений')).toBeInTheDocument();
+    expect(reach()).toHaveTextContent('Завершённых прохождений: 12');
     expect(screen.getAllByText('На этот вопрос пока нет ответов.')).toHaveLength(2);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
