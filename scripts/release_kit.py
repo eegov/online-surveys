@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -189,7 +190,15 @@ def build(args) -> None:
         _build(args, commit, prev_name, prev_commit, stage)
         if out.exists():
             out.rmdir()
-        stage.rename(out)
+        # На Windows антивирус ненадолго держит только что записанный JAR, перенос повторяется.
+        for delay in (1, 2, 4, 8, 0):
+            try:
+                stage.rename(out)
+                break
+            except PermissionError:
+                if not delay:
+                    raise
+                time.sleep(delay)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     print(f"{args.version}: комплект в {out}")
