@@ -46,6 +46,11 @@
   color: white;
 }
 
+.form:has(.remove) .actions button[type='submit'] {
+  background: white;
+  color: var(--accent);
+  border-color: #778390;
+}
 .actions button:disabled {
   opacity: 0.65;
 }

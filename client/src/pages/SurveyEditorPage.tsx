@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
-import { Link, useParams } from 'react-router';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { Link, useLocation, useNavigationType, useParams } from 'react-router';
 import { SessionExpiredError } from '../api/auth';
 import { draftMessage, loadDraft, type Draft } from '../api/drafts';
 import type { QuestionEditorStatus } from '../api/questions';
@@ -55,6 +55,9 @@ function publishBlockedReason(status: DraftFormStatus, changed: boolean, ready: 
 }
 
 function useEditorGuard() {
+  const { state } = useLocation();
+  const navigationType = useNavigationType();
+  const focusOnCreate = navigationType === 'REPLACE' && state?.created === true;
   const [guard, setGuard] = useState<PublicationGuard>({ published: false, unconfirmed: true });
   const [showQuestions, setShowQuestions] = useState(false);
   const reportGuard = useCallback((next: PublicationGuard) => {
@@ -62,7 +65,16 @@ function useEditorGuard() {
     // После публикации GET вопросов вернёт 409. Уже открытый ввод сохраняем до ухода.
     if (!next.published && !next.unconfirmed) setShowQuestions(true);
   }, []);
-  return { guard, showQuestions, reportGuard };
+  return { guard, showQuestions, reportGuard, focusOnCreate };
+}
+
+function useCombinedSave(metadataChanged: boolean, questionsChanged: boolean) {
+  const saveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const saveDraft =
+    metadataChanged && questionsChanged
+      ? () => saveRef.current?.() ?? Promise.resolve(false)
+      : undefined;
+  return { saveRef, saveDraft };
 }
 
 function ReadyDraftSections({
@@ -76,10 +88,11 @@ function ReadyDraftSections({
   const [status, setStatus] = useState<DraftFormStatus>(cleanDraft);
   const [draftBusy, setDraftBusy] = useState(false);
   const [questions, setQuestions] = useState(cleanQuestions);
-  const { guard, showQuestions, reportGuard } = useEditorGuard();
+  const { guard, showQuestions, reportGuard, focusOnCreate } = useEditorGuard();
   const [publishing, setPublishing] = useState(false);
   const [ready, setReady] = useState(false);
   const locked = publishing || guard.unconfirmed;
+  const { saveRef, saveDraft } = useCombinedSave(status.dirty, questions.dirty);
   const changed = questions.dirty || questions.hasError;
   useUnsavedNavigationGuard(status.dirty || changed || questions.saving, leaveMessageRef);
   return (
@@ -89,6 +102,8 @@ function ReadyDraftSections({
         draft={draft}
         onExpired={onExpired}
         stayOnSave={changed}
+        saveRef={saveRef}
+        combined={!!saveDraft}
         onBusyChange={setDraftBusy}
         blockActions={questions.saving || locked}
         freezeFields={locked}
@@ -104,6 +119,8 @@ function ReadyDraftSections({
           onStatusChange={setQuestions}
           disabled={draftBusy || locked || guard.published}
           onReadyChange={setReady}
+          focusOnCreate={focusOnCreate}
+          saveDraft={saveDraft}
         />
       )}
       <SurveyPublicationSection

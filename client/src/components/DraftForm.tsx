@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type RefObject, type SubmitEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import { Link, useNavigate } from 'react-router';
 import { SessionExpiredError } from '../api/auth';
 import {
@@ -25,6 +32,8 @@ interface Props {
   draft?: Draft;
   onExpired: () => void;
   stayOnSave?: boolean;
+  combined?: boolean;
+  saveRef?: RefObject<(() => Promise<boolean>) | null>;
   blockActions?: boolean;
   freezeFields?: boolean;
   settingsLocked?: boolean;
@@ -72,7 +81,7 @@ function useDraftAction({
     kind: 'saving' | 'deleting',
     action: (signal: AbortSignal) => Promise<string | null>,
   ) {
-    if (active.current) return;
+    if (active.current) return false;
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;
@@ -81,26 +90,27 @@ function useDraftAction({
     setBusy(kind);
     try {
       const target = await action(signal);
-      if (signal.aborted) return;
-      if (target) await navigate(target, { replace: true });
+      if (signal.aborted) return false;
+      if (target) await navigate(target, { replace: true, state: { created: !draft } });
       else setNotice('Название и описание сохранены. Сохраните вопросы перед выходом.');
+      return true;
     } catch (reason) {
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
       if (reason instanceof SessionExpiredError) onExpired();
       else setError(draftMessage(reason, failureFallbacks[kind]));
+      return false;
     } finally {
       active.current = null;
       if (!signal.aborted) setBusy(null);
     }
   }
 
-  function save(fields: DraftFields) {
-    if (blockActions) return;
-    void run('saving', async (signal) => {
+  function save(fields: DraftFields, combined: boolean) {
+    return run('saving', async (signal) => {
       const saved = await saveDraft(draft?.id, fields, userId, signal);
       if (!draft) return '/surveys/' + saved.id + '/edit';
       onSaved?.(saved);
-      return stayOnSave ? null : '/surveys';
+      return stayOnSave || combined ? null : '/surveys';
     });
   }
 
@@ -122,12 +132,14 @@ function useDraftAction({
 }
 
 function DraftActions({
+  combined,
   editing,
   allowDelete,
   pending,
   blocked,
   remove,
 }: {
+  combined?: boolean;
   editing: boolean;
   allowDelete: boolean;
   pending: 'saving' | 'deleting' | null;
@@ -135,10 +147,11 @@ function DraftActions({
   remove: () => void;
 }) {
   const disabled = !!pending || blocked;
+  const editLabel = combined ? 'Сохранить только настройки' : 'Сохранить изменения';
   return (
     <div className={styles.actions}>
       <button type="submit" disabled={disabled}>
-        {pending === 'saving' ? 'Сохраняем…' : editing ? 'Сохранить изменения' : 'Создать черновик'}
+        {pending === 'saving' ? 'Сохраняем…' : editing ? editLabel : 'Создать черновик'}
       </button>
       {!pending && <Link to="/surveys">К списку опросов</Link>}
       {editing && allowDelete && (
@@ -207,7 +220,7 @@ function DraftFieldsInputs({
       <textarea
         id="description"
         name="description"
-        rows={5}
+        rows={3}
         defaultValue={draft?.description ?? ''}
         readOnly={locked}
         aria-describedby="optional"
@@ -233,7 +246,7 @@ function useDraftStatusReporter(
   onStatusChange?: (status: DraftFormStatus) => void,
 ) {
   const dirty = isDraftDirty(draft, titleValue, descriptionValue) || settingsChanged;
-  useEffect(() => {
+  useLayoutEffect(() => {
     onStatusChange?.({ dirty, busy, error });
   }, [dirty, busy, error, onStatusChange]);
   useEffect(() => () => onStatusChange?.({ dirty: false, busy: false }), [onStatusChange]);
@@ -307,11 +320,11 @@ function AccessSettings({
   );
 }
 
-export function DraftForm(props: Props) {
+function useDraftForm(props: Props) {
   const { draft, onStatusChange } = props;
   const blockActions = Boolean(props.blockActions);
   const settings = useDraftSettings(props);
-  const { save, remove, pending, error, notice, clearNotice } = settings;
+  const { save, pending, error } = settings;
   const { modeUpdate } = settings;
   const titleInput = useRef<HTMLInputElement>(null);
   const [validation, setValidation] = useState('');
@@ -329,33 +342,72 @@ export function DraftForm(props: Props) {
     onStatusChange,
   );
 
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || blockActions) return;
-    const data = new FormData(event.currentTarget);
+  async function submit(combined: boolean) {
+    const form = titleInput.current?.form;
+    if (busy || blockActions || !form) return false;
+    const data = new FormData(form);
     const title = String(data.get('title')).trim();
     const message = validateTitle(title);
     if (message) {
       setValidation(message);
       titleInput.current?.focus();
-      return;
+      return false;
     }
     setValidation('');
     const description = String(data.get('description'));
     if (settings.limit.invalid) {
-      event.currentTarget.reportValidity();
-      return;
+      form.reportValidity();
+      return false;
     }
-    save({
-      title,
-      description: description || null,
-      accessMode: modeUpdate,
-      attemptLimit: settings.limit.update,
-    });
+    return save(
+      {
+        title,
+        description: description || null,
+        accessMode: modeUpdate,
+        attemptLimit: settings.limit.update,
+      },
+      combined,
+    );
   }
+  useImperativeHandle(props.saveRef, () => () => submit(true));
+  return {
+    settings,
+    submit,
+    titleInput,
+    validation,
+    setValidation,
+    setTitleValue,
+    setDescriptionValue,
+    busy,
+    blockActions,
+  };
+}
+
+export function DraftForm(props: Props) {
+  const { draft } = props;
+  const {
+    settings,
+    submit,
+    titleInput,
+    validation,
+    setValidation,
+    setTitleValue,
+    setDescriptionValue,
+    busy,
+    blockActions,
+  } = useDraftForm(props);
+  const { remove, pending, error, notice, clearNotice } = settings;
 
   return (
-    <form className={styles.form} onSubmit={submit} aria-busy={busy} noValidate>
+    <form
+      className={styles.form}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit(false);
+      }}
+      aria-busy={busy}
+      noValidate
+    >
       <DraftFieldsInputs
         draft={draft}
         titleInput={titleInput}
@@ -375,8 +427,9 @@ export function DraftForm(props: Props) {
         settings={settings}
         disabled={busy || blockActions || !!props.settingsLocked}
       />
-      <DraftFeedback error={error} notice={notice} />
+      <DraftFeedback error={error} notice={props.stayOnSave ? notice : ''} />
       <DraftActions
+        combined={props.combined}
         editing={Boolean(draft)}
         allowDelete={props.allowDelete !== false}
         pending={pending}

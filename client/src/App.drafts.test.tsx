@@ -561,7 +561,7 @@ describe('совместный редактор: загрузка вопросо
 
     change(titleInput, 'Обновлённый');
     fillFirstQuestion('Вопрос опроса', 'Да', 'Нет');
-    click('Сохранить изменения');
+    click('Сохранить только настройки');
 
     expect(
       await screen.findByText('Название и описание сохранены. Сохраните вопросы перед выходом.'),
@@ -660,7 +660,7 @@ describe('совместный редактор: отложенный POST, ча
       expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeEnabled(),
     );
     change(titleInput, 'Правленное');
-    click('Сохранить изменения');
+    click('Сохранить только настройки');
     expect(
       await screen.findByText('Название и описание сохранены. Сохраните вопросы перед выходом.'),
     ).toBeVisible();
@@ -774,7 +774,7 @@ async function saveTitleAndCheckConflict(local: string) {
     expect(screen.getByRole('button', { name: 'Сохранить изменения' })).toBeEnabled(),
   );
   change(screen.getByDisplayValue(safeDraft.title), 'Новый заголовок');
-  click('Сохранить изменения');
+  click('Сохранить только настройки');
   expect(
     await screen.findByText('Название и описание сохранены. Сохраните вопросы перед выходом.'),
   ).toBeVisible();
