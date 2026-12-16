@@ -7,6 +7,7 @@ export interface EditableQuestion {
   type: QuestionType;
   text: string;
   allowOther: boolean;
+  required: boolean;
   options: readonly AnswerOption[];
 }
 
@@ -21,6 +22,7 @@ export interface ServerQuestion {
   text: string;
   options: ServerOption[];
   allowOther: boolean;
+  required: boolean;
 }
 
 export interface QuestionEditorStatus {
@@ -119,16 +121,24 @@ function parseOptions(type: QuestionType, allowOther: boolean, options: unknown)
 
 function parseQuestion(raw: unknown): ServerQuestion {
   if (!raw || typeof raw !== 'object') throw new QuestionApiError('Некорректный ответ сервера.');
-  const { id, type, text, options, allowOther = false } = raw as Record<string, unknown>;
+  const {
+    id,
+    type,
+    text,
+    options,
+    allowOther = false,
+    required = false,
+  } = raw as Record<string, unknown>;
   if (
     !isSafePositiveId(id) ||
     !isQuestionType(type) ||
     typeof allowOther !== 'boolean' ||
+    typeof required !== 'boolean' ||
     typeof text !== 'string'
   ) {
     throw new QuestionApiError('Некорректный ответ сервера.');
   }
-  return { id, type, text, allowOther, options: parseOptions(type, allowOther, options) };
+  return { id, type, text, allowOther, required, options: parseOptions(type, allowOther, options) };
 }
 
 function parseQuestionList(raw: unknown): ServerQuestion[] {
@@ -229,6 +239,7 @@ function cloneChoice(question: EditableQuestion): EditableQuestion {
   return {
     id: question.id,
     allowOther: question.allowOther,
+    required: question.required,
     type: question.type,
     text: question.text,
     options: question.options.map((option): AnswerOption => ({ id: option.id, text: option.text })),
@@ -239,6 +250,7 @@ function cloneServer(question: ServerQuestion): ServerQuestion {
   return {
     id: question.id,
     allowOther: question.allowOther,
+    required: question.required,
     type: question.type,
     text: question.text,
     options: question.options.map((option) => ({ id: option.id, text: option.text })),
@@ -257,6 +269,7 @@ function sameServerQuestion(left: ServerQuestion, right: ServerQuestion): boolea
     left.id !== right.id ||
     left.type !== right.type ||
     left.allowOther !== right.allowOther ||
+    left.required !== right.required ||
     left.text !== right.text
   )
     return false;
@@ -285,6 +298,7 @@ function metadataChanged(question: EditableQuestion, base: ServerQuestion) {
   return (
     question.type !== base.type ||
     question.allowOther !== base.allowOther ||
+    question.required !== base.required ||
     stripJava(question.text) !== base.text
   );
 }
@@ -423,6 +437,7 @@ function assertAddedSingleOption(currentBase: ServerQuestion, saved: ServerQuest
     saved.id === currentBase.id &&
     saved.type === currentBase.type &&
     saved.allowOther === currentBase.allowOther &&
+    saved.required === currentBase.required &&
     saved.text === currentBase.text &&
     kept.length === currentBase.options.length &&
     kept.every(
@@ -655,7 +670,13 @@ async function convertTextQuestion(ctx: SyncContext, index: number, base: Server
       200,
       ctx.signal,
       parseQuestion,
-      { type: question.type, text: question.text, allowOther: question.allowOther, options },
+      {
+        type: question.type,
+        text: question.text,
+        allowOther: question.allowOther,
+        required: question.required,
+        options,
+      },
     );
     if (!matches(saved)) throw new QuestionApiError(CONFLICT_DRIFT_MESSAGE, { conflict: true });
     replaceBaselineQuestion(ctx.baseline, saved);
@@ -688,6 +709,7 @@ async function syncExistingQuestions(ctx: SyncContext) {
       const expectedQuestion: ServerQuestion = {
         ...base,
         allowOther: question.allowOther,
+        required: question.required,
         type: question.type,
         text: stripJava(question.text),
       };
@@ -703,6 +725,7 @@ async function syncExistingQuestions(ctx: SyncContext) {
             type: question.type,
             text: question.text,
             allowOther: question.allowOther !== base.allowOther ? question.allowOther : undefined,
+            required: question.required !== base.required ? question.required : undefined,
           },
         );
         assertExpectedQuestion(expectedQuestion, base);
@@ -731,6 +754,7 @@ async function createNewQuestions(ctx: SyncContext) {
         type: question.type,
         text: question.text,
         allowOther: question.allowOther || undefined,
+        required: question.required || undefined,
         options: question.options.map((option) => option.text),
       });
     } catch (error: unknown) {
@@ -740,6 +764,7 @@ async function createNewQuestions(ctx: SyncContext) {
     if (
       saved.options.length !== question.options.length ||
       saved.allowOther !== question.allowOther ||
+      saved.required !== question.required ||
       saved.type !== question.type
     ) {
       throw new QuestionApiError('Некорректный ответ сервера.');

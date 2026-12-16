@@ -24,8 +24,8 @@ import { QuestionEditor, type EditorQuestion } from './QuestionEditor';
 import styles from './SurveyQuestionsSection.module.css';
 
 function editorQuestion(question: EditableQuestion): EditorQuestion {
-  const { id, text, type } = question;
-  return type === 'TEXT' ? { id, text, type } : { ...question, type };
+  const { id, text, type, required } = question;
+  return type === 'TEXT' ? { id, text, type, required } : { ...question, type };
 }
 
 function editableQuestion(question: EditorQuestion): EditableQuestion {

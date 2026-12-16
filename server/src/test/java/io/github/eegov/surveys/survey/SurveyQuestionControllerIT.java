@@ -410,6 +410,51 @@ class SurveyQuestionControllerIT {
     }
 
     @Test
+    void requiredFlagRoundTripsSurvivesTypeChangesAndIsLockedAfterPublication() throws Exception {
+        Browser alice = registeredAndLoggedIn(ALICE);
+        Long id = createSurvey(ALICE, "Обязательность", SurveyStatus.DRAFT);
+        String base = "/api/surveys/" + id + "/questions";
+        SurveyQuestion optional = read(alice.post(base, createBody("SINGLE_CHOICE", "Можно пропустить",
+                List.of("Да"))), SurveyQuestion.class);
+        SurveyQuestion required = read(alice.post(base, """
+                {"type":"SINGLE_CHOICE","text":"Нужен ответ","options":["Да"],"allowOther":true,"required":true}
+                """), SurveyQuestion.class);
+        assertThat(optional.required()).isFalse();
+        assertThat(required.required()).isTrue();
+        assertThat(readList(alice.get(base))).containsExactly(optional, required);
+
+        String url = base + "/" + required.id();
+        SurveyQuestion text = read(alice.patch(url, """
+                {"type":"TEXT","text":"Нужен ответ","options":[]}
+                """), SurveyQuestion.class);
+        assertThat(text.required()).isTrue();
+        SurveyQuestion choice = read(alice.patch(url, """
+                {"type":"MULTIPLE_CHOICE","text":"Нужен ответ","options":["Да"],"allowOther":true}
+                """), SurveyQuestion.class);
+        assertThat(choice.required()).isTrue();
+        SurveyQuestion relaxed = read(alice.patch(url, """
+                {"type":"MULTIPLE_CHOICE","text":"Нужен ответ","required":false}
+                """), SurveyQuestion.class);
+        assertThat(relaxed.required()).isFalse();
+        assertThat(relaxed.allowOther()).isTrue();
+        assertThat(alice.patch(url, """
+                {"type":"MULTIPLE_CHOICE","text":"Нужен ответ","required":"да"}
+                """).statusCode()).isEqualTo(HTTP_BAD_REQUEST);
+        SurveyQuestion strict = read(alice.patch(base + "/" + optional.id(), """
+                {"type":"SINGLE_CHOICE","text":"Можно пропустить","required":true}
+                """), SurveyQuestion.class);
+        assertThat(strict.required()).isTrue();
+        assertThat(readList(alice.get(base))).containsExactly(strict, relaxed);
+        assertThat(requiredRows(id)).containsExactly(true, false);
+
+        jdbcTemplate.update("update survey set status = 'PUBLISHED' where id = ?", id);
+        assertError(alice.patch(url, """
+                {"type":"MULTIPLE_CHOICE","text":"Нужен ответ","required":true}
+                """), HTTP_CONFLICT, "SURVEY_NOT_DRAFT", LOCKED_MESSAGE);
+        assertThat(requiredRows(id)).containsExactly(true, false);
+    }
+
+    @Test
     void nonDraftSurveysReturnConflictForAllOperationsAndKeepDataIntact() throws Exception {
         Browser alice = registeredAndLoggedIn(ALICE);
         for (SurveyStatus status : new SurveyStatus[] {SurveyStatus.PUBLISHED, SurveyStatus.CLOSED}) {
@@ -454,6 +499,11 @@ class SurveyQuestionControllerIT {
         return jdbcTemplate.queryForList(
                 "select position || ':' || type || ':' || text from question where survey_id = ? order by position",
                 String.class, surveyId);
+    }
+
+    private List<Boolean> requiredRows(Long surveyId) {
+        return jdbcTemplate.queryForList("select required from question where survey_id = ? order by position",
+                Boolean.class, surveyId);
     }
 
     private List<String> optionRows(Long questionId) {

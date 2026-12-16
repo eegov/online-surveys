@@ -69,14 +69,23 @@ public class SurveyQuestionService {
 
     public SurveyQuestion addQuestion(Long authorId, Long surveyId, QuestionType type, String text,
             List<String> optionTexts, Boolean allowOther) {
+        return addQuestion(authorId, surveyId, new CreateQuestionRequest(type, text, optionTexts, allowOther, null));
+    }
+
+    /** Добавляет вопрос; отсутствующие {@code allowOther} и {@code required} означают {@code false}. */
+    public SurveyQuestion addQuestion(Long authorId, Long surveyId, CreateQuestionRequest request) {
+        QuestionType type = request.type();
+        List<String> optionTexts = request.options();
+        Boolean allowOther = request.allowOther();
         validateType(type, optionTexts, allowOther);
-        String validText = validQuestionText(text);
+        String validText = validQuestionText(request.text());
         List<String> validOptions = type == QuestionType.TEXT ? List.of() : validOptionTexts(optionTexts);
         Survey survey = ownDraft(authorId, surveyId, LockModeType.PESSIMISTIC_WRITE);
 
         List<Question> existing = questions.findBySurveyIdOrderByPositionAscIdAsc(surveyId);
         Question question = questions.save(new Question(survey, nextPosition(existing.size()), type, validText));
         question.setAllowOther(Boolean.TRUE.equals(allowOther));
+        question.setRequired(Boolean.TRUE.equals(request.required()));
         List<AnswerOption> created = new ArrayList<>();
         for (String optionText : validOptions) {
             created.add(options.save(new AnswerOption(question, nextPosition(created.size()), optionText)));
@@ -93,7 +102,7 @@ public class SurveyQuestionService {
     /** Меняет текст и тип вопроса указанного черновика; варианты ответа сохраняются. */
     public SurveyQuestion updateQuestion(Long authorId, Long surveyId, Long questionId, QuestionType type,
             String text) {
-        return updateQuestion(authorId, surveyId, questionId, new UpdateQuestionRequest(type, text, null, null));
+        return updateQuestion(authorId, surveyId, questionId, new UpdateQuestionRequest(type, text, null, null, null));
     }
 
     public SurveyQuestion updateQuestion(Long authorId, Long surveyId, Long questionId, UpdateQuestionRequest request) {
@@ -124,6 +133,9 @@ public class SurveyQuestionService {
             if (allowOther != null) {
                 question.setAllowOther(allowOther);
             }
+        }
+        if (request.required() != null) {
+            question.setRequired(request.required());
         }
         question.setType(type);
         question.setText(validText);
