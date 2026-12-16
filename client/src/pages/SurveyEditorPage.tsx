@@ -93,6 +93,7 @@ function ReadyDraftSections({
         blockActions={questions.saving || locked}
         freezeFields={locked}
         allowDelete={!guard.published}
+        settingsLocked={guard.published}
         onSaved={onSaved}
         onStatusChange={setStatus}
       />

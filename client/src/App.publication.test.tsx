@@ -9,7 +9,16 @@ const button = (name: string) => screen.getByRole('button', { name });
 const publish = 'Опубликовать опрос';
 const refresh = 'Обновить состояние';
 const title = () => screen.getByLabelText('Название опроса');
+function expectSettingsLocked() {
+  for (const name of ['Один раз', 'N раз', 'Без ограничения']) {
+    expect(screen.getByRole('radio', { name })).toBeDisabled();
+  }
+  expect(screen.getByRole('radio', { name: 'Открытый' })).toBeDisabled();
+  expect(screen.getByRole('radio', { name: 'Только для авторизованных' })).toBeDisabled();
+}
+
 function metadataOnly() {
+  expectSettingsLocked();
   expect(title()).not.toHaveAttribute('readonly');
   expect(screen.getByLabelText('Описание')).not.toHaveAttribute('readonly');
   expect(button('Сохранить изменения')).toBeEnabled();
@@ -18,6 +27,7 @@ function metadataOnly() {
   expect(screen.getByDisplayValue('Вопрос')).toBeDisabled();
 }
 function locked() {
+  expectSettingsLocked();
   expect(title()).toHaveAttribute('readonly');
   expect(screen.getByLabelText('Описание')).toHaveAttribute('readonly');
   expect(button('Сохранить изменения')).toBeDisabled();
@@ -53,7 +63,7 @@ async function setup(
     if (path === '/api/auth/me') return Response.json({ id: 1, email: 'one@example.org' });
     if (path === '/api/auth/csrf') return new Response(null, { status: 204 });
     if (path === '/api/surveys/42')
-      return Response.json({ id: 42, title: 'Тема', description: null });
+      return Response.json({ id: 42, title: 'Тема', description: null, attemptLimit: 2 });
     if (path === '/api/surveys/42/questions') return loaded;
     if (path === '/api/surveys/42/publication') return status();
     return actions();
@@ -69,6 +79,32 @@ async function setup(
   else await screen.findByRole('alert');
   return { actions, status };
 }
+
+it('блокирует публикацию при смене режима и не отправляет его после публикации в другой вкладке', async () => {
+  const { status } = await setup();
+  const restricted = screen.getByRole('radio', { name: 'Только для авторизованных' });
+  expect(screen.getByLabelText('Число прохождений')).toHaveValue('2');
+  fireEvent.click(screen.getByRole('radio', { name: 'Без ограничения' }));
+  expect(button(publish)).toBeDisabled();
+  fireEvent.click(screen.getByRole('radio', { name: 'N раз' }));
+  fireEvent.change(screen.getByLabelText('Число прохождений'), { target: { value: '2' } });
+  expect(button(publish)).toBeEnabled();
+  fireEvent.click(restricted);
+  expect(restricted).toBeChecked();
+  expect(button(publish)).toBeDisabled();
+  status.mockResolvedValueOnce(Response.json(live));
+  fireEvent.click(button(refresh));
+  await screen.findByRole('button', { name: 'Закрыть приём ответов' });
+  expectSettingsLocked();
+  expect(restricted).not.toBeChecked();
+  expect(screen.getByLabelText('Число прохождений')).toHaveValue('2');
+  expect(screen.getByLabelText('Число прохождений')).toBeDisabled();
+  fireEvent.change(title(), { target: { value: 'Смена' } });
+  fireEvent.click(button('Сохранить изменения'));
+  await screen.findByRole('heading', { name: 'Мои опросы' });
+  const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PATCH');
+  expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ title: 'Смена', description: null });
+});
 
 it('блокирует публикацию при вводе и правки во время публикации, закрытия и обновления', async () => {
   const { actions, status } = await setup();
@@ -161,6 +197,7 @@ it.each([live, { ...live, status: 'CLOSED' }])(
   'редактирует название и описание при $status без запроса вопросов',
   async (publication) => {
     await setup(Response.json(publication));
+    expectSettingsLocked();
     const calls = vi.mocked(fetch).mock.calls;
     expect(calls.some(([path]) => String(path).endsWith('/questions'))).toBe(false);
     expect(screen.queryByRole('button', { name: 'Удалить опрос' })).toBeNull();
