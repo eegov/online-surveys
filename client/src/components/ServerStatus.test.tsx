@@ -53,7 +53,7 @@ async function expectDown() {
   render(<ServerStatus />);
   const alert = await screen.findByRole('alert');
   expect(alert).toHaveClass('status-down');
-  expect(alert.textContent).toBe('Не допустим');
+  expect(alert.textContent).toBe('Недопустим.');
 }
 
 describe('ServerStatus', () => {

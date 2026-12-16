@@ -26,7 +26,7 @@ export function ServerStatus() {
     <p className="status status-up">Допустим.</p>
   ) : (
     <p className="status status-down" role="alert">
-      Не допустим
+      Недопустим.
     </p>
   );
 }

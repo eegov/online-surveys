@@ -9,7 +9,7 @@ type Errors = { email?: string; password?: string; form?: string };
 
 function formErrors(message: string): Errors {
   const errors: Errors = {};
-  for (const part of message.split('; ')) {
+  for (const part of message.replace(/\.$/, '').split('; ')) {
     if (part.startsWith('Пароль слишком длинный')) {
       errors.password = 'Сократите пароль до 36 букв кириллицы или 72 латинских.';
     } else if (part.startsWith('Пароль должен содержать')) {

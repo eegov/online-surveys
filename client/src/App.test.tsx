@@ -447,7 +447,7 @@ it('привязывает каждую ошибку к своему полю и
     .mockImplementationOnce(async () => csrf('one'))
     .mockResolvedValueOnce(
       Response.json(
-        { code: 'VALIDATION_ERROR', message: 'Укажите логин; Укажите пароль' },
+        { code: 'VALIDATION_ERROR', message: 'Укажите логин; Укажите пароль.' },
         { status: 400 },
       ),
     );
@@ -457,6 +457,9 @@ it('привязывает каждую ошибку к своему полю и
   expect(screen.getByText('Укажите пароль')).toHaveAttribute('role', 'alert');
   expect(screen.getByLabelText('Пароль')).toHaveAccessibleErrorMessage('Укажите пароль');
   expect(screen.getByRole('button')).toBeEnabled();
+  fireEvent.change(screen.getByLabelText('Логин'), { target: { value: 'Анна' } });
+  expect(screen.queryByText('Укажите логин')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Пароль')).toHaveAccessibleErrorMessage('Укажите пароль');
   expect(request).toHaveBeenCalledTimes(3);
   expectPrivatePageHidden();
 });

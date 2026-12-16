@@ -7,10 +7,12 @@
 }
 
 .feedback {
-  min-height: 1.5em;
+  min-height: 3em;
   font-size: 0.9375rem;
 }
 
-.form input[autocomplete='new-password'] + .feedback {
-  min-height: 3em;
+@media (width <= 28rem) {
+  .form input[type='password'] + .feedback {
+    min-height: 4.5em;
+  }
 }

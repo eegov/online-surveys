@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const isWindows = process.platform === 'win32';
@@ -69,5 +70,30 @@ const serverDir = join(root, 'server');
 // Полный путь в кавычках: cmd.exe может не искать программы в текущей папке, а путь проекта бывает с пробелами.
 const mvnw = join(serverDir, isWindows ? 'mvnw.cmd' : 'mvnw');
 start('server', `"${mvnw}" spring-boot:run`, serverDir);
+// Vite сразу открывает доступ к странице, которая запрашивает /api/auth/me.
+// Дожидаемся ответа Spring, чтобы запуск JVM не выглядел как ошибка сессии.
+async function waitForServer() {
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch('http://localhost:8080/api/health', {
+        signal: AbortSignal.timeout(3000),
+      });
+      const health = await response.json();
+      if (response.status === 200 && health.status === 'UP') return true;
+      if (response.status === 503 && health.status === 'DOWN') return true;
+    } catch {
+      // До открытия порта соединение отклоняется.
+    }
+    await delay(500);
+  }
+  return false;
+}
+
+console.log('[dev] ждём ответа сервера перед запуском клиента…');
+if (!(await waitForServer())) {
+  console.error('[dev] сервер не ответил на /api/health за две минуты');
+  stopAll(1);
+}
 start('client', 'npm run dev', clientDir);
 console.log('[dev] сервер: http://localhost:8080, клиент: http://localhost:5173 (Ctrl+C для остановки)');
