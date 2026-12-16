@@ -33,6 +33,8 @@ function editableQuestion(question: EditorQuestion): EditableQuestion {
 }
 
 interface SurveyQuestionsSectionProps {
+  saveDraft?: () => Promise<boolean>;
+  focusOnCreate?: boolean;
   surveyId: string;
   onExpired: () => void;
   onStatusChange?: (status: QuestionEditorStatus) => void;
@@ -69,6 +71,7 @@ function patchReady(
 }
 
 interface SaveDeps {
+  saveDraft?: () => Promise<boolean>;
   surveyId: string;
   current: ReadyState;
   onExpired: () => void;
@@ -77,7 +80,13 @@ interface SaveDeps {
   controllerRef: MutableRefObject<AbortController | null>;
 }
 
+function saveNotice(combined: boolean, changed: boolean) {
+  if (combined) return 'Изменения сохранены.';
+  return changed ? 'Вопросы сохранены.' : 'Изменений нет.';
+}
+
 async function performSave({
+  saveDraft,
   surveyId,
   current,
   onExpired,
@@ -98,6 +107,15 @@ async function performSave({
   controllerRef.current = controller;
 
   try {
+    if (saveDraft && !(await saveDraft())) {
+      if (!controller.signal.aborted)
+        patchReady(setState, surveyId, {
+          saving: false,
+          saveError: 'Проверьте настройки опроса. Вопросы остались в редакторе.',
+        });
+      return;
+    }
+    if (controller.signal.aborted) return;
     const result = await syncSurveyQuestions(
       surveyId,
       current.questions,
@@ -118,7 +136,7 @@ async function performSave({
       conflict: false,
       serverPreview: null,
       saveError: '',
-      savedNotice: result.changed ? 'Вопросы сохранены.' : 'Изменений нет.',
+      savedNotice: saveNotice(!!saveDraft, result.changed),
     });
   } catch (error: unknown) {
     if (controller.signal.aborted) return;
@@ -243,11 +261,16 @@ function useLoadEffect(
   }, [surveyId, reloadCount, onExpired, setState, savingRef, controllerRef]);
 }
 
+function hasNoOptions(question: EditableQuestion) {
+  return question.type !== 'TEXT' && question.options.length === 0;
+}
+
 function useSurveyQuestions(
   surveyId: string,
   onExpired: () => void,
   onStatusChange?: (status: QuestionEditorStatus) => void,
   disabled = false,
+  saveDraft?: () => Promise<boolean>,
 ) {
   const [state, setState] = useState<SectionState>({ surveyId, status: 'loading' });
   const [reloadCount, setReloadCount] = useState(0);
@@ -316,18 +339,15 @@ function useSurveyQuestions(
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (savingRef.current || disabled || current.status !== 'ready' || current.conflict) return;
-    if (
-      current.questions.some(
-        (question) => question.type !== 'TEXT' && question.options.length === 0,
-      )
-    ) {
+    if (current.questions.some(hasNoOptions)) {
       patchReady(setState, surveyId, {
         saveError: 'Добавьте хотя бы один вариант ответа.',
         savedNotice: '',
       });
       return;
     }
-    void performSave({ surveyId, current, onExpired, setState, savingRef, controllerRef });
+    const deps = { surveyId, onExpired, setState, savingRef, controllerRef };
+    void performSave({ ...deps, saveDraft, current });
   }
 
   return { current, updateQuestions, retryLoad, applyServerPreview, keepLocalCopy, save };
@@ -367,6 +387,8 @@ function ConflictPreviewBox({
 }
 
 function ReadyQuestionsForm({
+  combined,
+  focusOnCreate,
   current,
   locked,
   updateQuestions,
@@ -376,6 +398,8 @@ function ReadyQuestionsForm({
   save,
 }: {
   current: ReadyState;
+  combined: boolean;
+  focusOnCreate?: boolean;
   locked: boolean;
   updateQuestions: (next: EditableQuestion[]) => void;
   retryLoad: () => void;
@@ -383,9 +407,22 @@ function ReadyQuestionsForm({
   keepLocalCopy: () => void;
   save: (event: FormEvent<HTMLFormElement>) => void;
 }) {
+  const fieldset = useRef<HTMLFieldSetElement>(null);
+  useLayoutEffect(() => {
+    if (!focusOnCreate) return;
+    const add = fieldset.current?.querySelector<HTMLButtonElement>('[data-add-question]');
+    add?.focus({ preventScroll: true });
+    add?.scrollIntoView?.({ block: 'center' });
+  }, [focusOnCreate]);
   return (
-    <form onSubmit={save}>
-      <fieldset className={styles.fieldset} disabled={locked}>
+    <form
+      onSubmit={save}
+      onInvalid={(event) => {
+        event.preventDefault();
+        event.currentTarget.querySelector<HTMLElement>('input:invalid, textarea:invalid')?.focus();
+      }}
+    >
+      <fieldset ref={fieldset} className={styles.fieldset} disabled={locked}>
         <QuestionEditor
           questions={current.questions.map(editorQuestion)}
           onChange={(next) => updateQuestions(next.map(editableQuestion))}
@@ -404,7 +441,7 @@ function ReadyQuestionsForm({
       )}
       <div className={styles.actions}>
         <button type="submit" disabled={locked || current.conflict}>
-          {current.saving ? 'Сохраняем вопросы…' : 'Сохранить вопросы'}
+          {current.saving ? 'Сохраняем вопросы…' : combined ? 'Сохранить всё' : 'Сохранить вопросы'}
         </button>
         {current.conflict && (
           <button type="button" className={styles.retry} disabled={locked} onClick={retryLoad}>
@@ -425,6 +462,8 @@ function ReadyQuestionsForm({
 }
 
 export function SurveyQuestionsSection({
+  saveDraft,
+  focusOnCreate,
   surveyId,
   onExpired,
   onStatusChange,
@@ -433,7 +472,7 @@ export function SurveyQuestionsSection({
 }: SurveyQuestionsSectionProps) {
   const headingId = useId();
   const { current, updateQuestions, retryLoad, applyServerPreview, keepLocalCopy, save } =
-    useSurveyQuestions(surveyId, onExpired, onStatusChange, disabled);
+    useSurveyQuestions(surveyId, onExpired, onStatusChange, disabled, saveDraft);
   const ready = current.status === 'ready' && current.baseline.length > 0;
   useLayoutEffect(() => {
     onReadyChange?.(ready);
@@ -457,6 +496,8 @@ export function SurveyQuestionsSection({
       )}
       {current.status === 'ready' && (
         <ReadyQuestionsForm
+          combined={!!saveDraft}
+          focusOnCreate={focusOnCreate}
           current={current}
           locked={disabled || current.saving || current.checkingServer}
           updateQuestions={updateQuestions}

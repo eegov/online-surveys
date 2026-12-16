@@ -200,7 +200,13 @@ export function OrderedList<T extends { id: string | number }>({
       <span className={styles.hidden} role="status" aria-atomic="true">
         {sort.message}
       </span>
-      <button type="button" ref={add} disabled={disabled} onClick={append}>
+      <button
+        type="button"
+        data-add-question={isQuestion || undefined}
+        ref={add}
+        disabled={disabled}
+        onClick={append}
+      >
         {isQuestion ? 'Добавить вопрос' : 'Добавить вариант'}
       </button>
     </>
