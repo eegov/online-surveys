@@ -102,7 +102,7 @@ class AuthDatabaseFailureIT {
 
         assertThat(response.statusCode()).isEqualTo(HTTP_CONFLICT);
         assertThat(jsonMapper.readValue(response.body(), ErrorResponse.class))
-                .isEqualTo(new ErrorResponse("EMAIL_TAKEN", "Пользователь с таким email уже зарегистрирован"));
+                .isEqualTo(new ErrorResponse("EMAIL_TAKEN", "Этот логин уже занят"));
     }
 
     @Test
@@ -122,7 +122,7 @@ class AuthDatabaseFailureIT {
 
         assertThat(response.statusCode()).isEqualTo(HTTP_UNAUTHORIZED);
         assertThat(jsonMapper.readValue(response.body(), ErrorResponse.class))
-                .isEqualTo(new ErrorResponse("BAD_CREDENTIALS", "Неверный email или пароль"));
+                .isEqualTo(new ErrorResponse("BAD_CREDENTIALS", "Неверный логин или пароль"));
     }
 
     private void assertInternalError(HttpResponse<String> response) {

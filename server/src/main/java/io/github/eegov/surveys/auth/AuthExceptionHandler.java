@@ -26,8 +26,8 @@ public class AuthExceptionHandler {
     @ExceptionHandler(BadCredentialsException.class)
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
     public ErrorResponse badCredentials() {
-        // Одно сообщение для неизвестного email и неверного пароля: по ответу нельзя узнать, есть ли такой адрес.
-        return new ErrorResponse("BAD_CREDENTIALS", "Неверный email или пароль");
+        // Одно сообщение для неизвестного логина и неверного пароля: по ответу нельзя узнать, есть ли такой логин.
+        return new ErrorResponse("BAD_CREDENTIALS", "Неверный логин или пароль");
     }
 
     /**
@@ -45,6 +45,6 @@ public class AuthExceptionHandler {
     @ExceptionHandler(EmailTakenException.class)
     @ResponseStatus(HttpStatus.CONFLICT)
     public ErrorResponse emailTaken() {
-        return new ErrorResponse("EMAIL_TAKEN", "Пользователь с таким email уже зарегистрирован");
+        return new ErrorResponse("EMAIL_TAKEN", "Этот логин уже занят");
     }
 }
