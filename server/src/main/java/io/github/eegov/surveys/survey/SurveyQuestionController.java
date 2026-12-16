@@ -39,8 +39,7 @@ public class SurveyQuestionController {
     @ResponseStatus(HttpStatus.CREATED)
     public SurveyQuestion addQuestion(@AuthenticationPrincipal AuthUser user, @PathVariable Long surveyId,
             @RequestBody CreateQuestionRequest request) {
-        return questionService.addQuestion(user.getId(), surveyId,
-                request.type(), request.text(), request.options(), request.allowOther());
+        return questionService.addQuestion(user.getId(), surveyId, request);
     }
 
     @PatchMapping("/{questionId}")

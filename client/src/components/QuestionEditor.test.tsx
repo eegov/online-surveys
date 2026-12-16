@@ -9,6 +9,7 @@ const initial: ChoiceQuestion[] = [
     type: 'SINGLE_CHOICE',
     text: 'Время года?',
     allowOther: false,
+    required: false,
     options: [
       { id: 11, text: 'Зима' },
       { id: 12, text: 'Лето' },
@@ -19,6 +20,7 @@ const initial: ChoiceQuestion[] = [
     type: 'MULTIPLE_CHOICE',
     text: 'Дни недели?',
     allowOther: false,
+    required: false,
     options: [
       { id: 21, text: 'Среда' },
       { id: 22, text: 'Пятница' },
@@ -130,7 +132,11 @@ describe('Редактирование', () => {
     const first = choice(saved()[0]);
     expect(first.type).toBe('SINGLE_CHOICE');
     expect(first.allowOther).toBe(false);
-    expect(question(1).getByRole('checkbox')).not.toBeChecked();
+    expect(first.required).toBe(false);
+    expect(question(1).getByRole('checkbox', { name: 'Обязательный вопрос' })).not.toBeChecked();
+    expect(
+      question(1).getByRole('checkbox', { name: 'Разрешить свой ответ «Другое»' }),
+    ).not.toBeChecked();
     expect(first.options).toHaveLength(2);
     expect(first.options[0].id).not.toBe(first.options[1].id);
     const option = question(1).getByRole('textbox', { name: 'Вариант 1' });
@@ -293,7 +299,7 @@ describe('Свободный текст', () => {
     const id = saved()[0].id;
     changeType('TEXT');
     expect(confirm).not.toHaveBeenCalled();
-    expect(saved()[0]).toEqual({ id, type: 'TEXT', text: '' });
+    expect(saved()[0]).toEqual({ id, type: 'TEXT', text: '', required: false });
     expect(question(1).queryByRole('button', { name: 'Добавить вариант' })).not.toBeInTheDocument();
     expect(question(1).getAllByRole('textbox')).toHaveLength(1);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -306,7 +312,7 @@ describe('Свободный текст', () => {
     expect(form.checkValidity()).toBe(false);
     fireEvent.change(text, { target: { value: 'Почему?' } });
     expect(form.checkValidity()).toBe(true);
-    expect(saved()[0]).toEqual({ id, type: 'TEXT', text: 'Почему?' });
+    expect(saved()[0]).toEqual({ id, type: 'TEXT', text: 'Почему?', required: false });
   });
 
   it.each(initial)(
@@ -323,7 +329,7 @@ describe('Свободный текст', () => {
       expect(screen.getByDisplayValue(item.options[0].text)).toBeVisible();
       changeType('TEXT');
       expect(confirm).toHaveBeenCalledTimes(2);
-      expect(saved()[0]).toEqual({ id: item.id, text: item.text, type: 'TEXT' });
+      expect(saved()[0]).toEqual({ id: item.id, text: item.text, type: 'TEXT', required: false });
       changeType(item.type);
       const restored = choice(saved()[0]);
       expect(restored.type).toBe(item.type);
@@ -340,7 +346,10 @@ describe('Свободный текст', () => {
     click('Переместить вопрос 1 вниз');
     expect(saved()[1]).not.toHaveProperty('options');
     fireEvent.change(question(2).getByRole('textbox'), { target: { value: 'Какой сезон?' } });
-    expect(saved()).toEqual([initial[1], { id: 1, type: 'TEXT', text: 'Какой сезон?' }]);
+    expect(saved()).toEqual([
+      initial[1],
+      { id: 1, type: 'TEXT', text: 'Какой сезон?', required: false },
+    ]);
     expect(data[0].options).toEqual(initial[0].options);
   });
 });
@@ -408,7 +417,7 @@ describe('Настройка «Другое»', () => {
     fireEvent.change(select, { target: { value: 'TEXT' } });
     expect(saved()[0]).not.toHaveProperty('allowOther');
     expect(saved()[0]).not.toHaveProperty('options');
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name })).not.toBeInTheDocument();
     expect(form.checkValidity()).toBe(true);
     fireEvent.change(select, { target: { value: 'MULTIPLE_CHOICE' } });
     expect(question(1).getByRole('checkbox', { name })).not.toBeChecked();
@@ -418,9 +427,48 @@ describe('Настройка «Другое»', () => {
   it('не переносит ошибочный флаг из входного TEXT без вариантов', () => {
     const data = JSON.parse('[{"id":7,"text":"Как?","type":"TEXT","allowOther":true}]');
     const { saved } = edit(data);
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Зачем?' } });
     expect(saved()).toEqual([{ id: 7, text: 'Зачем?', type: 'TEXT' }]);
     expect(data[0].allowOther).toBe(true);
+  });
+});
+
+describe('Обязательность', () => {
+  const name = 'Обязательный вопрос';
+
+  it.each(initial)(
+    'меняет только флаг у $type и сохраняет его при переходе к TEXT и обратно',
+    (item) => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const { saved } = edit([item]);
+      const toggle = question(1).getByRole('checkbox', { name });
+      expect(toggle).not.toBeChecked();
+      fireEvent.click(screen.getByText(name));
+      expect(saved()[0]).toEqual({ ...item, required: true });
+      fireEvent.change(question(1).getByRole('combobox'), { target: { value: 'TEXT' } });
+      expect(saved()[0]).toEqual({ id: item.id, text: item.text, type: 'TEXT', required: true });
+      expect(question(1).getByRole('checkbox', { name })).toBeChecked();
+      fireEvent.change(question(1).getByRole('combobox'), { target: { value: item.type } });
+      expect(saved()[0].required).toBe(true);
+      fireEvent.click(question(1).getByRole('checkbox', { name }));
+      expect(saved()[0].required).toBe(false);
+    },
+  );
+
+  it('открывает сохранённый флаг и не даёт менять его в режиме только чтения', () => {
+    const onChange = vi.fn();
+    render(
+      <QuestionEditor
+        questions={[{ ...initial[0], required: true }]}
+        onChange={onChange}
+        disabled
+      />,
+    );
+    const toggle = question(1).getByRole('checkbox', { name });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeDisabled();
+    fireEvent.click(toggle);
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

@@ -34,11 +34,11 @@ it('меняет выбор с Другим на TEXT и сверяет резу
     .mockResolvedValueOnce(jsonResponse([text]));
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
-  expect(await screen.findByRole('checkbox')).toBeChecked();
+  expect(await screen.findByRole('checkbox', { name: /Другое/ })).toBeChecked();
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'TEXT' } });
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
   expect(await screen.findByText('Вопросы сохранены.')).toBeVisible();
-  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.queryByRole('checkbox', { name: /Другое/ })).not.toBeInTheDocument();
   expect(screen.getByRole('combobox')).toHaveValue('TEXT');
   expect(request).toHaveBeenCalledTimes(5);
   expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toEqual({
@@ -46,6 +46,105 @@ it('меняет выбор с Другим на TEXT и сверяет резу
     text: choice.text,
     options: [],
     allowOther: false,
+    required: false,
+  });
+});
+
+function save() {
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопросы' }));
+}
+
+describe('SurveyQuestionsSection: обязательность вопроса', () => {
+  const name = 'Обязательный вопрос';
+
+  it('сохраняет флаг через PATCH, видит его после перечитывания и снимает его', async () => {
+    const strict = { ...initialQ10, required: true };
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse([initialQ10]))
+      .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(jsonResponse([initialQ10]))
+      .mockResolvedValueOnce(jsonResponse(strict))
+      .mockResolvedValueOnce(jsonResponse([strict]))
+      .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(jsonResponse([strict]))
+      .mockResolvedValueOnce(jsonResponse(initialQ10));
+    const view = render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    const toggle = await screen.findByRole('checkbox', { name });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    save();
+    expect(await screen.findByText('Вопросы сохранены.')).toBeVisible();
+    expect(request.mock.calls[3][0]).toBe(`${surveyUrl}/10`);
+    expect(request.mock.calls[3][1]?.method).toBe('PATCH');
+    expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toEqual({
+      type: 'SINGLE_CHOICE',
+      text: initialQ10.text,
+      required: true,
+    });
+    view.unmount();
+
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    const reloaded = await screen.findByRole('checkbox', { name });
+    expect(reloaded).toBeChecked();
+    fireEvent.click(reloaded);
+    save();
+    expect(await screen.findByText('Вопросы сохранены.')).toBeVisible();
+    expect(JSON.parse(String(request.mock.calls[7][1]?.body))).toEqual({
+      type: 'SINGLE_CHOICE',
+      text: initialQ10.text,
+      required: false,
+    });
+    expect(request).toHaveBeenCalledTimes(8);
+  });
+});
+
+describe('SurveyQuestionsSection: обязательность при создании и конфликте', () => {
+  const name = 'Обязательный вопрос';
+
+  it('создаёт обязательный вопрос и отвергает ответ сервера без флага', async () => {
+    const created = {
+      id: 12,
+      type: 'SINGLE_CHOICE',
+      text: 'Новый вопрос',
+      required: true,
+      options: [
+        { id: 200, text: 'А' },
+        { id: 201, text: 'Б' },
+      ],
+    };
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ ...created, required: false }, 201));
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Добавить вопрос' })).toBeEnabled();
+    addAndFillQuestion(1, 'Новый вопрос', 'А', 'Б');
+    fireEvent.click(questionGroup(1).getByRole('checkbox', { name }));
+    save();
+    expect(await screen.findByText('Некорректный ответ сервера.')).toBeVisible();
+    expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toEqual({
+      type: 'SINGLE_CHOICE',
+      text: 'Новый вопрос',
+      required: true,
+      options: ['А', 'Б'],
+    });
+    expect(questionGroup(1).getByRole('checkbox', { name })).toBeChecked();
+  });
+
+  it('считает конфликтом ответ PATCH, в котором флаг не изменился', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse([initialQ10]))
+      .mockImplementationOnce(async () => csrfResponse())
+      .mockResolvedValueOnce(jsonResponse([initialQ10]))
+      .mockResolvedValueOnce(jsonResponse(initialQ10));
+    render(<SurveyQuestionsSection surveyId="42" onExpired={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('checkbox', { name }));
+    save();
+    expect(await screen.findByText(/Вопросы уже изменены в другой вкладке/)).toBeVisible();
+    expect(screen.getByRole('checkbox', { name })).toBeChecked();
   });
 });
 

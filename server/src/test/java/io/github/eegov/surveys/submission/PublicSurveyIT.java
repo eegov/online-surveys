@@ -102,6 +102,58 @@ class PublicSurveyIT {
     }
 
     @Test
+    void skippedRequiredQuestionIsRejectedWithoutSavingAndOptionalMayBeSkipped() throws Exception {
+        String survey = survey("OPEN", null);
+        Browser guest = new Browser();
+        String key = guest.open(survey);
+        String empty = "{\"key\": \"" + key + "\", \"answers\": []}";
+
+        HttpResponse<String> rejected = guest.post(BASE + survey + "/submissions", empty);
+        assertError(rejected, HttpStatus.BAD_REQUEST, "VALIDATION_ERROR");
+        assertThat(jsonMapper.readTree(rejected.body()).get("message").asString())
+                .isEqualTo("Пропущен обязательный вопрос");
+        assertThat(rows()).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from answer", Integer.class)).isZero();
+        assertThat(guest.submit(survey, key, YES).statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertThat(rows()).isOne();
+
+        jdbc.update("update question set required = false where survey_id ="
+                + " (select id from survey where public_id = ?)", survey);
+        Browser other = new Browser();
+        String otherKey = other.open(survey);
+        HttpResponse<String> accepted = other.post(BASE + survey + "/submissions",
+                "{\"key\": \"" + otherKey + "\", \"answers\": []}");
+        assertThat(accepted.statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertThat(rows()).isEqualTo(2);
+    }
+
+    @Test
+    void blankTextForRequiredQuestionIsRejectedWithoutSaving() throws Exception {
+        String survey = survey("OPEN", null);
+        long surveyId = jdbc.queryForObject("select id from survey where public_id = ?", Long.class, survey);
+        long text = jdbc.queryForObject("insert into question (survey_id, position, type, text, required)"
+                + " values (?, 2, 'TEXT', 'Почему?', true) returning id", Long.class, surveyId);
+        Map<String, Object> yes = jdbc.queryForMap("select o.id, o.question_id from answer_option o"
+                + " join question q on q.id = o.question_id where q.survey_id = ? and o.text = ?", surveyId, YES);
+        Browser guest = new Browser();
+        String key = guest.open(survey);
+        String answers = "{\"key\": \"%s\", \"answers\": [{\"questionId\": %s, \"optionId\": %s},"
+                + " {\"questionId\": %d, \"textValue\": \"%s\"}]}";
+
+        HttpResponse<String> blank = guest.post(BASE + survey + "/submissions",
+                answers.formatted(key, yes.get("question_id"), yes.get("id"), text, "   "));
+        assertError(blank, HttpStatus.BAD_REQUEST, "VALIDATION_ERROR");
+        assertThat(rows()).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from answer", Integer.class)).isZero();
+
+        HttpResponse<String> filled = guest.post(BASE + survey + "/submissions",
+                answers.formatted(key, yes.get("question_id"), yes.get("id"), text, "Нужен ответ"));
+        assertThat(filled.statusCode()).isEqualTo(HttpStatus.OK.value());
+        assertThat(jdbc.queryForObject("select text_value from answer where question_id = ?", String.class, text))
+                .isEqualTo("Нужен ответ");
+    }
+
+    @Test
     void acceptedFormIsConfirmedAfterCloseAndAfterLimit() throws Exception {
         String survey = survey("OPEN", 1);
         Browser guest = new Browser();

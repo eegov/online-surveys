@@ -10,6 +10,7 @@ export interface AnswerOption {
 interface QuestionBase {
   id: number | string;
   text: string;
+  required: boolean;
 }
 
 export interface ChoiceQuestion extends QuestionBase {
@@ -39,6 +40,7 @@ function createQuestion(): ChoiceQuestion {
     text: '',
     options: [createOption(), createOption()],
     allowOther: false,
+    required: false,
   };
 }
 
@@ -150,6 +152,15 @@ function QuestionFields({
           </select>
         </label>
       </div>
+      <label className={styles.other}>
+        <input
+          type="checkbox"
+          checked={question.required}
+          disabled={disabled}
+          onChange={(event) => update({ ...question, required: event.target.checked })}
+        />
+        Обязательный вопрос
+      </label>
       {question.type !== 'TEXT' && (
         <ChoiceOptions question={question} update={update} disabled={disabled} />
       )}
