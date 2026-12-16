@@ -3,8 +3,8 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
-const author = { id: 1, email: 'one@example.org' };
-const other = { id: 2, email: 'two@example.org' };
+const author = { id: 1, login: 'one@example.org' };
+const other = { id: 2, login: 'two@example.org' };
 const survey = { id: '7', title: 'Расписание', status: 'PUBLISHED', completedCount: 12 };
 const unauthorized = () => new Response(null, { status: 401 });
 const empty = () => new Response(null, { status: 204 });
@@ -99,11 +99,11 @@ describe('смена сессии в соседней вкладке', () => {
       .mockResolvedValueOnce(Response.json([nextSurvey]));
     openSurveys();
     await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
-    expect(screen.queryByText(author.email)).not.toBeInTheDocument();
+    expect(screen.queryByText(author.login)).not.toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     finish(Response.json(other));
     expect(await screen.findByText(nextSurvey.title)).toBeVisible();
-    expect(screen.getByText(other.email)).toBeVisible();
+    expect(screen.getByText(other.login)).toBeVisible();
     const headers = request.mock.calls
       .filter(([url]) => url === list)
       .map(([, init]) => new Headers(init?.headers).get('X-Expected-User-Id'));
@@ -124,10 +124,10 @@ describe('смена сессии в соседней вкладке', () => {
       if (event === 'focus') fireEvent.focus(window);
       else fireEvent(document, new Event('visibilitychange'));
       expect(screen.queryByText(survey.title)).not.toBeInTheDocument();
-      expect(screen.queryByText(author.email)).not.toBeInTheDocument();
+      expect(screen.queryByText(author.login)).not.toBeInTheDocument();
       finish(Response.json(other));
       expect(await screen.findByText(nextSurvey.title)).toBeVisible();
-      expect(screen.getByText(other.email)).toBeVisible();
+      expect(screen.getByText(other.login)).toBeVisible();
     },
   );
 
@@ -145,7 +145,7 @@ describe('смена сессии в соседней вкладке', () => {
     expect(await screen.findByText(nextSurvey.title)).toBeVisible();
     expect(request.mock.calls[1][1]?.signal?.aborted).toBe(true);
     await act(async () => finish(Response.json([survey])));
-    expect(screen.getByText(other.email)).toBeVisible();
+    expect(screen.getByText(other.login)).toBeVisible();
     expect(screen.queryByText(survey.title)).not.toBeInTheDocument();
   });
 });
@@ -160,7 +160,7 @@ describe('сессия при загрузке списка', () => {
       .mockReturnValueOnce(pending);
     openSurveys();
     await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
-    expect(screen.queryByText(author.email)).not.toBeInTheDocument();
+    expect(screen.queryByText(author.login)).not.toBeInTheDocument();
     expect(screen.queryByText('Мои опросы')).not.toBeInTheDocument();
     finish(unauthorized());
     expect(await screen.findByRole('heading', { name: 'Вход' })).toBeVisible();
@@ -178,11 +178,11 @@ describe('сессия при загрузке списка', () => {
       .mockResolvedValueOnce(Response.json([]));
     openSurveys();
     expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось проверить сессию');
-    expect(screen.queryByText(author.email)).not.toBeInTheDocument();
+    expect(screen.queryByText(author.login)).not.toBeInTheDocument();
     expect(request.mock.calls.map(([url]) => url)).toEqual([me, list, me, list]);
     fireEvent.click(screen.getByRole('button', { name: 'Повторить проверку' }));
     expect(await screen.findByText(/У вас пока нет опросов/)).toBeVisible();
-    expect(screen.getByText(other.email)).toBeVisible();
+    expect(screen.getByText(other.login)).toBeVisible();
   });
 });
 
@@ -206,15 +206,15 @@ it('при смене автора отменяет GET и игнорирует 
   openSurveys();
   await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
   fireEvent.click(await screen.findByRole('button', { name: 'Выйти' }));
-  const email = await screen.findByLabelText('Логин');
+  const login = await screen.findByLabelText('Логин');
   expect(request.mock.calls[1][1]?.signal?.aborted).toBe(true);
-  fireEvent.change(email, { target: { value: other.email } });
+  fireEvent.change(login, { target: { value: other.login } });
   fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'test-password' } });
   fireEvent.click(screen.getByRole('button', { name: 'Войти' }));
   expect(await screen.findByText('Новый опрос')).toBeVisible();
   await act(async () => finish(Response.json([survey])));
   expect(screen.queryByText(survey.title)).not.toBeInTheDocument();
-  expect(screen.getByText(other.email)).toBeVisible();
+  expect(screen.getByText(other.login)).toBeVisible();
   expect(screen.getByRole('rowheader')).toHaveTextContent('Новый опрос');
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     me,
@@ -232,7 +232,7 @@ it('при смене вкладки различает соседние Long в
   const request = vi
     .spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(
-      new Response('{"id":9007199254740993,"email":"one@example.org"}', {
+      new Response('{"id":9007199254740993,"login":"one@example.org"}', {
         headers: { 'X-User-Id': '9007199254740993' },
       }),
     )
@@ -240,15 +240,15 @@ it('при смене вкладки различает соседние Long в
       Response.json({ code: 'SESSION_CHANGED', message: 'Аккаунт изменился' }, { status: 409 }),
     )
     .mockResolvedValueOnce(
-      new Response('{"id":9007199254740992,"email":"two@example.org"}', {
+      new Response('{"id":9007199254740992,"login":"two@example.org"}', {
         headers: { 'X-User-Id': '9007199254740992' },
       }),
     )
     .mockResolvedValueOnce(Response.json([survey]));
   openSurveys();
   expect(await screen.findByText(survey.title)).toBeVisible();
-  expect(screen.getByText(other.email)).toBeVisible();
-  expect(screen.queryByText(author.email)).not.toBeInTheDocument();
+  expect(screen.getByText(other.login)).toBeVisible();
+  expect(screen.queryByText(author.login)).not.toBeInTheDocument();
   expect(
     request.mock.calls
       .filter(([url]) => url === list)
@@ -259,7 +259,7 @@ it('при смене вкладки различает соседние Long в
 it('не отправляет округлённый id без точного подтверждения сервера', async () => {
   const request = vi
     .spyOn(globalThis, 'fetch')
-    .mockResolvedValueOnce(new Response('{"id":9007199254740993,"email":"one@example.org"}'));
+    .mockResolvedValueOnce(new Response('{"id":9007199254740993,"login":"one@example.org"}'));
   openSurveys();
   expect(await screen.findByText('Не удалось загрузить опросы.')).toBeVisible();
   expect(request).toHaveBeenCalledTimes(1);
@@ -267,7 +267,7 @@ it('не отправляет округлённый id без точного п
 
 it('отклоняет соседний Long в заголовке, даже когда Number совпал бы', async () => {
   const request = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-    new Response('{"id":9007199254740993,"email":"one@example.org"}', {
+    new Response('{"id":9007199254740993,"login":"one@example.org"}', {
       headers: { 'X-User-Id': '9007199254740992' },
     }),
   );
@@ -299,7 +299,7 @@ it('отбрасывает запоздалый /me списка после по
   change('hidden');
   await act(async () => stale.finish(Response.json(author)));
   function expectPrivate() {
-    expect(screen.queryByText(author.email)).toBeNull();
+    expect(screen.queryByText(author.login)).toBeNull();
     expect(screen.queryByText(survey.title)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Выйти' })).toBeNull();
     expect(screen.getByText('Проверяем сессию…')).toBeVisible();
@@ -310,7 +310,7 @@ it('отбрасывает запоздалый /me списка после по
   fireEvent.focus(window);
   expectPrivate();
   await act(async () => fresh.finish(Response.json(other)));
-  expect(await screen.findByText(other.email)).toBeVisible();
+  expect(await screen.findByText(other.login)).toBeVisible();
   expect(request.mock.calls.map(([url]) => url)).toEqual([me, list, me, me, list]);
   expect(request.mock.calls[4][1]?.headers).toMatchObject({ 'X-Expected-User-Id': '2' });
 });
@@ -318,7 +318,7 @@ it('отбрасывает запоздалый /me списка после по
 it('из списка открывает результаты и возвращается с точным ID автора', async () => {
   const id = '9007199254740993';
   const exact = () =>
-    new Response('{"id":9007199254740993,"email":"one@example.org"}', {
+    new Response('{"id":9007199254740993,"login":"one@example.org"}', {
       headers: { 'X-User-Id': id },
     });
   const request = vi
@@ -370,7 +370,7 @@ it('из списка открывает результаты и возвращ�
 
 it('при несовпадении X-User-Id в контрольном /me скрывает результаты', async () => {
   const exact = (id: string) =>
-    new Response('{"id":9007199254740993,"email":"one@example.org"}', {
+    new Response('{"id":9007199254740993,"login":"one@example.org"}', {
       headers: { 'X-User-Id': id },
     });
   vi.spyOn(globalThis, 'fetch')
@@ -405,7 +405,7 @@ function mockDraftLifecycle() {
   const draft = { id: '9223372036854775807', title: 'Отзыв', status: 'DRAFT', completedCount: 0 };
   const userId = '9007199254740993';
   const account = () =>
-    new Response('{"id":9007199254740993,"email":"one@example.org"}', {
+    new Response('{"id":9007199254740993,"login":"one@example.org"}', {
       headers: { 'X-User-Id': userId },
     });
   // Сервер передаёт Long числом даже за пределами безопасных целых JavaScript.

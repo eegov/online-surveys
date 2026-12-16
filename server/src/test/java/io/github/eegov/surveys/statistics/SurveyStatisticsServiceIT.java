@@ -48,7 +48,7 @@ class SurveyStatisticsServiceIT {
     @BeforeEach
     void prepareSurvey() {
         jdbc.update("""
-                insert into users(id, email, password_hash) values
+                insert into users(id, login, password_hash) values
                 (1, 'author@example.com', 'hash'), (2, 'stranger@example.com', 'hash')
                 """);
         jdbc.update("insert into survey(id, author_id, title) values (10, 1, 'Ужин'), (20, 2, 'Завтрак')");

@@ -5,7 +5,7 @@ import App from './App';
 afterEach(() => {
   document.cookie = 'XSRF-TOKEN=; Max-Age=0; path=/';
 });
-const account = (id: number) => Response.json({ id, email: 'demo' + id + '@example.invalid' });
+const account = (id: number) => Response.json({ id, login: 'demo' + id + '@example.invalid' });
 const guest = () => new Response(null, { status: 401 });
 function setup(initial = guest()) {
   document.cookie = 'XSRF-TOKEN=test; path=/';

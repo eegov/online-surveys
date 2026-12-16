@@ -5,7 +5,7 @@ import styles from './AuthPage.module.css';
 
 type Props = { mode: 'register' } | { mode: 'login'; onLogin: () => void; loginFailed?: boolean };
 
-type Errors = { email?: string; password?: string; form?: string };
+type Errors = { login?: string; password?: string; form?: string };
 
 function formErrors(message: string): Errors {
   const errors: Errors = {};
@@ -16,12 +16,8 @@ function formErrors(message: string): Errors {
       errors.password ??= 'Введите от 8 до 72 символов.';
     } else if (part === 'Укажите пароль') {
       errors.password = part;
-    } else if (
-      /^(Укажите логин|Логин должен|Уберите управляющие|Этот логин|Укажите email|Некорректный email|Email должен|Пользователь с таким email|Почта уже занята)/.test(
-        part,
-      )
-    ) {
-      errors.email ??= part;
+    } else if (/^(Укажите логин|Логин должен|Уберите управляющие|Этот логин)/.test(part)) {
+      errors.login ??= part;
     } else {
       return { form: message };
     }
@@ -52,21 +48,21 @@ function CredentialsFields({
 }) {
   return (
     <>
-      <label htmlFor="email">Логин</label>
+      <label htmlFor="login">Логин</label>
       <input
-        id="email"
-        name="email"
+        id="login"
+        name="login"
         type="text"
         autoComplete="username"
         autoCapitalize="none"
         spellCheck={false}
-        aria-invalid={!!errors.email}
-        aria-errormessage={errors.email ? 'email-error' : undefined}
+        aria-invalid={!!errors.login}
+        aria-errormessage={errors.login ? 'login-error' : undefined}
         aria-describedby={errors.form ? 'form-error' : undefined}
         required
         readOnly={pending}
       />
-      <FieldError id="email-error" message={errors.email} />
+      <FieldError id="login-error" message={errors.login} />
       <label htmlFor="password">Пароль</label>
       <input
         id="password"
@@ -102,7 +98,7 @@ export function AuthPage(props: Props) {
     if (pending) return;
     const data = new FormData(event.currentTarget);
     const credentials = {
-      email: String(data.get('email')).trim(),
+      login: String(data.get('login')).trim(),
       password: String(data.get('password')),
     };
     setErrors({});

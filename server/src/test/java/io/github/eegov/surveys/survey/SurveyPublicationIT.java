@@ -353,7 +353,7 @@ class SurveyPublicationIT {
     @Test
     void surveyDeletedWhileWaitingForLockIsReportedAsNotFound() throws Exception {
         registeredAndLoggedIn(AUTHOR_A);
-        User author = users.findByEmail(AUTHOR_A).orElseThrow();
+        User author = users.findByLogin(AUTHOR_A).orElseThrow();
         Long surveyId = createDraft(AUTHOR_A, "Удаляется параллельно", null);
         CountDownLatch lockAcquired = new CountDownLatch(1);
         CountDownLatch releaseDelete = new CountDownLatch(1);
@@ -385,7 +385,7 @@ class SurveyPublicationIT {
     @Test
     void legacyPublishedRowWithoutPublicIdGetsStablePublicIdOnCloseAndReopen() throws Exception {
         Browser author = registeredAndLoggedIn(AUTHOR_A);
-        User owner = users.findByEmail(AUTHOR_A).orElseThrow();
+        User owner = users.findByLogin(AUTHOR_A).orElseThrow();
         Survey legacy = new Survey(owner, "Опубликован без ссылки");
         legacy.setStatus(SurveyStatus.PUBLISHED);
         Long surveyId = surveys.saveAndFlush(legacy).getId();
@@ -439,27 +439,27 @@ class SurveyPublicationIT {
         }
     }
 
-    private Long createDraft(String authorEmail, String title, String description) {
-        User author = users.findByEmail(authorEmail).orElseThrow();
+    private Long createDraft(String authorLogin, String title, String description) {
+        User author = users.findByLogin(authorLogin).orElseThrow();
         Survey survey = new Survey(author, title);
         survey.setDescription(description);
         return surveys.saveAndFlush(survey).getId();
     }
 
-    private Browser registeredAndLoggedIn(String email) throws Exception {
+    private Browser registeredAndLoggedIn(String login) throws Exception {
         Browser browser = new Browser();
         browser.fetchCsrfToken();
-        assertThat(browser.postJson("/api/auth/register", credentials(email, PASSWORD)).statusCode())
+        assertThat(browser.postJson("/api/auth/register", credentials(login, PASSWORD)).statusCode())
                 .isEqualTo(HTTP_CREATED);
-        assertThat(browser.postJson("/api/auth/login", credentials(email, PASSWORD)).statusCode())
+        assertThat(browser.postJson("/api/auth/login", credentials(login, PASSWORD)).statusCode())
                 .isEqualTo(HTTP_OK);
         return browser;
     }
 
-    private Browser loggedIn(String email) throws Exception {
+    private Browser loggedIn(String login) throws Exception {
         Browser browser = new Browser();
         browser.fetchCsrfToken();
-        assertThat(browser.postJson("/api/auth/login", credentials(email, PASSWORD)).statusCode())
+        assertThat(browser.postJson("/api/auth/login", credentials(login, PASSWORD)).statusCode())
                 .isEqualTo(HTTP_OK);
         return browser;
     }
@@ -475,8 +475,8 @@ class SurveyPublicationIT {
         return jsonMapper.readValue(response.body(), type);
     }
 
-    private String credentials(String email, String password) {
-        return jsonMapper.writeValueAsString(Map.of("email", email, "password", password));
+    private String credentials(String login, String password) {
+        return jsonMapper.writeValueAsString(Map.of("login", login, "password", password));
     }
 
     private URI uri(String path) {

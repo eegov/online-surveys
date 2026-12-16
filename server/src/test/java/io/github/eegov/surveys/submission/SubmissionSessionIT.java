@@ -87,7 +87,7 @@ class SubmissionSessionIT {
     @BeforeEach
     void prepareForm() {
         jdbc.update("delete from users");
-        long author = insert("insert into users (email, password_hash) values (?, 'hash')",
+        long author = insert("insert into users (login, password_hash) values (?, 'hash')",
                 UUID.randomUUID() + "@test");
         survey = insert("insert into survey (author_id, title, status) values (?, 'Опрос', 'PUBLISHED')", author);
         question = insert("""
@@ -163,7 +163,7 @@ class SubmissionSessionIT {
         assertThat(browser.submit(survey, key).statusCode()).isEqualTo(HttpStatus.OK.value());
 
         assertThat(count()).isOne();
-        assertThat(jdbc.queryForObject("select u.email from submission s join users u on u.id = s.user_id"
+        assertThat(jdbc.queryForObject("select u.login from submission s join users u on u.id = s.user_id"
                 + " where s.survey_id = ?", String.class, survey)).isEqualTo("first@example.com");
     }
 
@@ -269,8 +269,8 @@ class SubmissionSessionIT {
                     .isEqualTo(HttpStatus.NO_CONTENT.value());
         }
 
-        void signIn(String email, boolean register) throws IOException, InterruptedException {
-            String credentials = jsonMapper.writeValueAsString(Map.of("email", email, "password", PASSWORD));
+        void signIn(String login, boolean register) throws IOException, InterruptedException {
+            String credentials = jsonMapper.writeValueAsString(Map.of("login", login, "password", PASSWORD));
             if (register) {
                 assertThat(post("/api/auth/register", credentials).statusCode()).isEqualTo(HttpStatus.CREATED.value());
             }

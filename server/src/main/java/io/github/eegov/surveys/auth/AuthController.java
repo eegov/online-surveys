@@ -73,7 +73,7 @@ public class AuthController {
             throw new BadCredentialsException("Password is longer than BCrypt limit");
         }
         Authentication authentication = authenticationManager.authenticate(
-                UsernamePasswordAuthenticationToken.unauthenticated(body.email(), body.password()));
+                UsernamePasswordAuthenticationToken.unauthenticated(body.login(), body.password()));
 
         sessionFixationProtection.onAuthentication(authentication, request, response);
         SecurityContext context = contextHolder.createEmptyContext();

@@ -16,12 +16,12 @@ public final class AuthUser implements UserDetails, CredentialsContainer {
     private static final long serialVersionUID = 1L;
 
     private final Long id;
-    private final String email;
+    private final String login;
     private String passwordHash;
 
     AuthUser(User user) {
         this.id = user.getId();
-        this.email = user.getEmail();
+        this.login = user.getLogin();
         this.passwordHash = user.getPasswordHash();
     }
 
@@ -29,8 +29,8 @@ public final class AuthUser implements UserDetails, CredentialsContainer {
         return id;
     }
 
-    public String getEmail() {
-        return email;
+    public String getLogin() {
+        return login;
     }
 
     @Override
@@ -45,7 +45,7 @@ public final class AuthUser implements UserDetails, CredentialsContainer {
 
     @Override
     public String getUsername() {
-        return email;
+        return login;
     }
 
     @Override

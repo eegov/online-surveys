@@ -68,7 +68,7 @@ export function Layout({ session, retry, recheck, onLogout }: Props) {
         </nav>
         {confirmed && (
           <div className="account">
-            <span>{session.user.email}</span>
+            <span>{session.user.login}</span>
             <button type="button" onClick={signOut} disabled={leaving}>
               {leaving ? 'Выходим…' : 'Выйти'}
             </button>
