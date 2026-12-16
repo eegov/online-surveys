@@ -18,7 +18,7 @@ function open(create = false, rejected = '') {
   document.cookie = 'XSRF-TOKEN=demo; path=/';
   const writes: string[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (path, init = {}) => {
-    if (path === '/api/auth/me') return Response.json({ id: 1, email: 'demo@example.org' });
+    if (path === '/api/auth/me') return Response.json({ id: 1, login: 'demo@example.org' });
     if (path === '/api/auth/csrf') return new Response(null, { status: 204 });
     if (path === url + '/publication')
       return Response.json({ surveyId: 42, status: 'DRAFT', publicId: null, publicPath: null });

@@ -3,7 +3,7 @@ import { BrowserRouter, MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
-const author = { id: 8, email: 'author@example.org' };
+const author = { id: 8, login: 'author@example.org' };
 const draft = { id: '9223372036854775807', title: 'Отзыв', description: 'О курсе' };
 const api = '/api/surveys';
 const url = api + '/' + draft.id;
@@ -326,7 +326,7 @@ describe('доступ к редактору', () => {
       if (step === 'чтение') open(edit);
       else await startCreate();
       expect(await screen.findByRole('heading', { name: 'Вход' })).toBeVisible();
-      expect(screen.queryByText(author.email)).not.toBeInTheDocument();
+      expect(screen.queryByText(author.login)).not.toBeInTheDocument();
       expect(screen.queryByLabelText('Название опроса')).not.toBeInTheDocument();
       expect(request).toHaveBeenCalledTimes(step === 'запись' ? 4 : 2);
     },
@@ -432,7 +432,7 @@ describe('ошибки редактора', () => {
 });
 
 describe('аккаунт при записи', () => {
-  const other = { id: 9, email: 'other@example.org' };
+  const other = { id: 9, login: 'other@example.org' };
 
   it.each(['POST', 'PATCH', 'DELETE'])(
     'отменяет %s при смене аккаунта во время получения CSRF',
