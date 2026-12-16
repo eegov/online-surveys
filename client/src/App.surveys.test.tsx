@@ -206,7 +206,7 @@ it('при смене автора отменяет GET и игнорирует 
   openSurveys();
   await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
   fireEvent.click(await screen.findByRole('button', { name: 'Выйти' }));
-  const email = await screen.findByLabelText('Электронная почта');
+  const email = await screen.findByLabelText('Логин');
   expect(request.mock.calls[1][1]?.signal?.aborted).toBe(true);
   fireEvent.change(email, { target: { value: other.email } });
   fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'test-password' } });
