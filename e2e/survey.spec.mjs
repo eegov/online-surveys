@@ -181,7 +181,9 @@ test('Результаты учитывают участника и исключ
   await link(author, 'Мои опросы').click();
   const results = author.getByRole('link', { name: /Результаты опроса/ });
   await expect(results).toBeVisible();
-  await expect(author.getByRole('cell').filter({ has: results })).toContainText(/\b1\s+Результаты/);
+  const row = author.getByRole('row').filter({ has: results });
+  await expect(row.getByRole('cell', { name: '1', exact: true })).toBeVisible();
+  await expect(row.getByRole('cell').filter({ has: results })).toHaveText('Результаты');
   await shot(author, '13-completed');
   await results.click();
   await checkResults(author);
