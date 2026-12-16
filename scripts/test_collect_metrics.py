@@ -161,6 +161,17 @@ class CiTest(unittest.TestCase):
             "ci_first_attempt_success_rate": None, "prs_created": 0, "prs_closed": 0, "prs_merged": 0,
             "prs_open": 0, **m, "branch_lifetime_avg_h": None}}))
 
+    def test_markdown_shows_period_length_next_to_weekly_rate(self):
+        m = self.metrics()
+        md = cm.markdown({"tag": "v0.3.0", "collected_at": "now",
+                          "git": {"range": "a..b", "commits": 10, "commits_per_week": 10.0,
+                                  "commit_size_avg": 1.0, "commit_size_median": 1},
+                          "github": {**m, "period_start": B1, "period_start_source": "x", "period_end": B2,
+                                     "period_end_source": "y", "prs_created": 0, "prs_closed": 0,
+                                     "prs_merged": 0, "prs_open": 0, "branch_lifetime_avg_h": None}})
+        self.assertIn("| Длительность периода, ч | 3,3 |", md)
+        self.assertIn("max(1 неделя", md)
+
     def test_attempt_end_ignores_jobs_copied_from_earlier_attempt(self):
         jobs = [
             {"started_at": "2026-12-16T00:29:10Z", "completed_at": "2026-12-16T00:31:00Z"},  # из попытки 1
