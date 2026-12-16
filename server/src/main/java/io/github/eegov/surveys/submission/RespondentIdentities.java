@@ -18,8 +18,11 @@ import org.springframework.stereotype.Component;
  *       Прохождение анонимное, {@code user_id} не заполняется, даже если посетитель вошёл.</li>
  *   <li>Режим «только для авторизованных»: респондент определяется учётной записью, ключ {@code user:<id>},
  *       {@code user_id} заполняется. Гостю отказ.</li>
- *   <li>Тестовое прохождение запускает автор из редактора, отдельным маршрутом. Ключ {@code test:<id>} не совпадает
- *       с ключом обычного прохождения автора. Другому пользователю и гостю отказ.</li>
+ *   <li>Тестовое прохождение запускает автор из редактора, отдельным маршрутом, с ключом {@code test:<id>}. Другому
+ *       пользователю и гостю отказ.</li>
+ *   <li>Вошедший автор, который отправляет форму по собственной публичной ссылке, в любом режиме получает ту же
+ *       тестовую идентичность (исследование ЛР2, раздел 5): его ответы не попадают в статистику и не расходуют лимит.
+ *       Автор без входа неотличим от гостя и учитывается как обычный респондент.</li>
  * </ul>
  */
 @Component
@@ -33,6 +36,9 @@ class RespondentIdentities {
 
     /** Респондент обычного прохождения по публичной ссылке. */
     RespondentIdentity respondent(Survey survey, AuthUser user, String browserLabel) {
+        if (user != null && isAuthor(survey, user)) {
+            return authorTest(survey, user);
+        }
         if (survey.getAccessMode() == AccessMode.AUTHENTICATED) {
             if (user == null) {
                 throw new LoginRequiredException();
@@ -50,10 +56,14 @@ class RespondentIdentities {
         if (user == null) {
             throw new LoginRequiredException();
         }
-        if (!survey.getAuthor().getId().equals(user.getId())) {
+        if (!isAuthor(survey, user)) {
             throw new NotSurveyAuthorException();
         }
         return new RespondentIdentity(TEST_PREFIX + user.getId(), user.getId(), true);
+    }
+
+    private static boolean isAuthor(Survey survey, AuthUser user) {
+        return survey.getAuthor().getId().equals(user.getId());
     }
 
     private String digest(String label) {
