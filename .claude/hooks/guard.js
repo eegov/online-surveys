@@ -83,7 +83,8 @@ const DANGEROUS_COMMANDS = [
   [new RegExp(START + String.raw`git(?:\.exe)?\s+(?:-[cC]\s+\S+\s+)*-c\s+core\.hookspath=`, 'i'),
     '-c core.hooksPath в команде отключает git-хуки проекта. Запусти команду без -c'],
   // Чтение (git config core.hooksPath) проходит, запись и удаление нет.
-  [new RegExp(GIT + String.raw`config\b(?=${ARGS}\bcore\.hookspath\b)(?=${ARGS}(?:\s--(?:unset|unset-all|add|replace-all|edit)\b|\s(?:set|unset|edit)\s|\bcore\.hookspath\s+[^\s;&|]))`, 'i'),
+  // Разделитель перед значением или операцией не должен захватывать следующую команду после LF или CRLF.
+  [new RegExp(GIT + String.raw`config\b(?=${ARGS}\bcore\.hookspath\b)(?=${ARGS}(?:[^\S\r\n]--(?:unset|unset-all|add|replace-all|edit)\b|[^\S\r\n](?:set|unset|edit)\s|\bcore\.hookspath[^\S\r\n]+[^\s;&|]))`, 'i'),
     'core.hooksPath определяет, сработают ли git-хуки проекта, агент его не меняет. Если настройка неверна, скажи пользователю'],
 ];
 
