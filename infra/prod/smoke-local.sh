@@ -81,9 +81,9 @@ req -o /dev/null -D "$tmp/page-headers" "$base/"
 grep -i '^strict-transport-security:' "$tmp/page-headers" | tr -d '\r'
 if grep -qi '^server:' "$tmp/page-headers"; then fail "заголовок Server не скрыт"; fi
 
-email="smoke-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')@example.test"
+login="smoke-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')@example.test"
 password=$(od -An -N18 -tx1 /dev/urandom | tr -d ' \n')
-credentials="{\"email\":\"$email\",\"password\":\"$password\"}"
+credentials="{\"login\":\"$login\",\"password\":\"$password\"}"
 
 req -o /dev/null -c "$tmp/jar" -D "$tmp/csrf-headers" "$base/api/auth/csrf"
 cookie_attrs "$tmp/csrf-headers" XSRF-TOKEN
