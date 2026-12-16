@@ -12,6 +12,7 @@ const denials = {
 export type Refusal = keyof typeof denials | 'forbidden';
 
 interface Attempt {
+  test?: boolean;
   key: string;
   form: ResponseSurvey;
 }

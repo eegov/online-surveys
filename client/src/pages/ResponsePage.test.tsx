@@ -42,6 +42,13 @@ async function submit() {
   fireEvent.click(screen.getByRole('button', { name: 'Отправить ответы' }));
 }
 
+it('объясняет автору тестовый режим до и после отправки', async () => {
+  start(Response.json({ key: 'test', form, test: true }), Response.json({ accepted: true }));
+  expect(await screen.findByText(/не попадут в статистику/)).toBeVisible();
+  await submit();
+  expect(await screen.findByRole('status')).toHaveTextContent('не вошли в статистику');
+});
+
 it('повторяет только отправку с тем же ключом и ответом, обновляет CSRF', async () => {
   const post = start(
     opened(),

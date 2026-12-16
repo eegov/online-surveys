@@ -57,7 +57,22 @@ function TextAnswers({ answers }: { answers: readonly string[] }) {
   return (
     <ul className={styles.answers}>
       {answers.map((answer, index) => (
-        <li key={index}>{answer}</li>
+        <li key={index}>
+          {answer.length > 300 ? (
+            <details>
+              <summary>
+                <span className={styles.preview}>
+                  {answer.slice(0, 120).replace(/[\uD800-\uDBFF]$/, '')}…
+                </span>
+                <span className={styles.expand}>Показать полностью</span>
+                <span className={styles.collapse}>Свернуть</span>
+              </summary>
+              {answer}
+            </details>
+          ) : (
+            answer
+          )}
+        </li>
       ))}
     </ul>
   );
@@ -123,9 +138,8 @@ function Reach({ completed, reach }: { completed: number; reach: SurveyReach }) 
       </p>
       {reach.respondentsEstimated && (
         <p className={styles.basis}>
-          Опрос открытый: респондент определяется по метке браузера, поэтому после очистки cookie
-          или прохождения из другого браузера один человек учитывается несколько раз. Число
-          респондентов показано как оценка сверху.
+          Число респондентов в открытом опросе показано как оценка сверху. После очистки cookie или
+          смены браузера один человек может учитываться повторно.
         </p>
       )}
     </section>
