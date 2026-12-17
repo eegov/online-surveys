@@ -74,7 +74,7 @@ class DataModelIT {
         User saved = users.save(new User("author@example.com", "hash"));
         reloadFromDatabase();
 
-        User read = users.findByEmail("author@example.com").orElseThrow();
+        User read = users.findByLogin("author@example.com").orElseThrow();
         assertThat(read.getId()).isEqualTo(saved.getId());
         assertThat(read.getPasswordHash()).isEqualTo("hash");
         assertThat(read.getCreatedAt()).isNotNull();
@@ -96,7 +96,7 @@ class DataModelIT {
         assertThat(read.getStatus()).isEqualTo(SurveyStatus.PUBLISHED);
         assertThat(read.getAccessMode()).isEqualTo(AccessMode.AUTHENTICATED);
         assertThat(read.getAttemptLimit()).isEqualTo(2);
-        assertThat(read.getAuthor().getEmail()).isEqualTo("a@example.com");
+        assertThat(read.getAuthor().getLogin()).isEqualTo("a@example.com");
     }
 
     @Test
@@ -205,7 +205,7 @@ class DataModelIT {
     }
 
     @Test
-    void emailIsUniqueIgnoringCase() {
+    void loginIsUniqueIgnoringCase() {
         newUser("Same@Example.com");
 
         assertThatThrownBy(() -> {
@@ -295,8 +295,8 @@ class DataModelIT {
         entityManager.clear();
     }
 
-    private User newUser(String email) {
-        return users.save(new User(email, "hash"));
+    private User newUser(String login) {
+        return users.save(new User(login, "hash"));
     }
 
     private Survey newSurvey() {

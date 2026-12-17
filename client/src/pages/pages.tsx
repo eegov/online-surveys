@@ -1,29 +1,16 @@
+import { Link, useOutletContext } from 'react-router';
+import type { Session } from '../useSession';
 import { ServerStatus } from '../components/ServerStatus';
 
 export function HomePage() {
+  const session = useOutletContext<Session['kind']>();
   return (
     <section>
       <h1>Онлайн-опросы</h1>
       <p>Создавайте опросы, публикуйте их по ссылке и смотрите результаты.</p>
       <ServerStatus />
-    </section>
-  );
-}
-
-export function SurveysPage() {
-  return (
-    <section>
-      <h1>Мои опросы</h1>
-      <p>Список опросов появится на этапе «Конструктор опросов».</p>
-    </section>
-  );
-}
-
-export function LoginPage() {
-  return (
-    <section>
-      <h1>Вход</h1>
-      <p>Регистрация и вход появятся на этапе «Инфраструктура».</p>
+      {session === 'guest' && <Link to="/login">Войти</Link>}
+      {session === 'authenticated' && <Link to="/surveys">Мои опросы</Link>}
     </section>
   );
 }

@@ -1,0 +1,68 @@
+# Production: база, сервер и клиент. HTTPS и домен обслуживает внешний Caddy (compose.edge.yaml на сервере,
+# compose.local.yaml для локальной проверки). Порты хоста здесь не публикуются. Порядок запуска: docs/deployment.md.
+name: surveys
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: surveys
+      POSTGRES_USER: surveys
+      # Пароль берётся из файла окружения при первом запуске тома и дальше хранится в базе.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в файле окружения}
+    volumes:
+      # Каталог данных PostgreSQL 18; том переживает down и пересоздание контейнеров.
+      - pgdata:/var/lib/postgresql
+    networks: [internal]
+    healthcheck:
+      # По TCP: при первом создании тома временный сервер initdb слушает только сокет.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "surveys", "-d", "surveys"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  server:
+    build: ../../server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/surveys
+      DB_USER: surveys
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в файле окружения}
+      # За прокси: Tomcat берёт схему из X-Forwarded-Proto, и cookie получают флаг Secure.
+      SERVER_FORWARDHEADERSSTRATEGY: native
+    networks:
+      internal:
+        # Уникальное имя: клиент подключён и к общей сети edge, где короткое имя server может быть занято.
+        aliases: [surveys-api]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 30
+
+  web:
+    build: ../../client
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      API_UPSTREAM: surveys-api:8080
+    networks: [internal]
+    healthcheck:
+      # Вся цепочка: Caddy клиента, сервер, база.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  pgdata:
+
+networks:
+  internal: {}

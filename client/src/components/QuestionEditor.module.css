@@ -1,0 +1,196 @@
+.editor {
+  container-type: inline-size;
+}
+
+.editor :is(input, textarea, select, button) {
+  box-sizing: border-box;
+  min-height: 44px;
+  min-width: 0;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+}
+
+.editor :is(input, textarea, select) {
+  width: 100%;
+}
+
+.editor textarea {
+  resize: vertical;
+}
+
+.editor button {
+  min-width: 44px;
+  cursor: pointer;
+  border-color: var(--border);
+}
+
+.editor button:is(:disabled, [aria-disabled='true']) {
+  color: var(--muted);
+  cursor: default;
+}
+
+.editor button:enabled:not([aria-disabled='true']):hover {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.editor :focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.questions > div,
+.options > div {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  grid-template-columns: 1fr auto;
+}
+
+.questions > div {
+  padding: 20px 0;
+  border-top: 1px solid var(--border);
+}
+
+.questions > div > :not(span, .actions) {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.questions > div > span:first-child {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.editor [draggable='true'] {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: grab;
+  user-select: none;
+}
+
+.editor [draggable='true']::before {
+  content: '';
+  width: 10px;
+  height: 18px;
+  margin-right: 8px;
+  border-inline: 3px dotted var(--muted);
+}
+
+.editor [data-over='true'] {
+  outline: 2px dashed var(--primary);
+  outline-offset: 3px;
+}
+
+.fields,
+.options {
+  display: grid;
+  width: 100%;
+  gap: 12px;
+}
+
+.fields {
+  grid-template-columns: 1fr auto;
+}
+
+.other {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.other input[type='checkbox'] {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.error {
+  display: block;
+  margin-top: 6px;
+  color: var(--error);
+}
+
+.textField {
+  min-width: 0;
+}
+
+.fields label {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+}
+
+.options > div {
+  grid-template-columns: minmax(120px, auto) minmax(0, 1fr) auto;
+  align-items: start;
+}
+.options > div > span {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+.actions button:last-child:enabled {
+  color: var(--error);
+}
+
+.actions button[aria-disabled] {
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@container (width < 560px) {
+  .fields {
+    grid-template-columns: 1fr;
+  }
+
+  .options > div {
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+  }
+
+  .options .textField {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+@container (width < 340px) {
+  .questions > div,
+  .options > div {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .options > div {
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+}

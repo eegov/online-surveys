@@ -58,6 +58,9 @@ jobs:
         working-directory: client
         run: npm run format:check
 
+      - name: Scripts / metrics collector tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
       - name: Lint metrics to job summary
         if: always()
         run: python3 scripts/collect_metrics.py --summary
@@ -90,6 +93,9 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: client/package-lock.json
+
+      - name: Agent guard / regression tests
+        run: node --test .claude/hooks/guard.test.js
 
       # Модульные (surefire) и интеграционные (failsafe + Testcontainers) тесты, покрытие JaCoCo.
       - name: Server / unit and integration tests

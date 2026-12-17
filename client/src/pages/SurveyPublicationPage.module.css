@@ -1,0 +1,9 @@
+.page {
+  max-width: 42rem;
+  margin-inline: auto;
+}
+
+.back {
+  display: inline-block;
+  margin-top: 1.5rem;
+}

@@ -1,0 +1,37 @@
+# Локальная проверка production-сборки: свой Caddy вместо общего edge, свой сертификат (локальный CA Caddy)
+# и порты только на 127.0.0.1. Отдельное имя проекта, своя сеть и свои тома.
+name: surveys-local
+
+services:
+  web:
+    networks:
+      internal: {}
+      edge:
+        aliases: [surveys-web]
+
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      SURVEYS_DOMAIN: localhost
+      SURVEYS_HSTS_MAX_AGE: "0"
+    ports:
+      - "127.0.0.1:29173:29173"
+      - "127.0.0.1:29443:29443"
+    volumes:
+      - ./edge/local.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./edge/surveys.caddy:/etc/caddy/sites/surveys.caddy:ro
+      # Локальный CA и сертификат сохраняются между запусками.
+      - edge_data:/data
+      - edge_config:/config
+    networks: [edge]
+
+volumes:
+  edge_data:
+  edge_config:
+
+networks:
+  edge: {}

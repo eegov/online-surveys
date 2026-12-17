@@ -1,0 +1,12 @@
+.form input[name] {
+  margin-bottom: 0;
+}
+
+.form input[aria-invalid='true'] {
+  border-color: var(--error);
+}
+
+.feedback {
+  min-height: 1lh;
+  font-size: 0.9375rem;
+}

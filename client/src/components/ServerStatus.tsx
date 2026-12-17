@@ -1,35 +1,32 @@
 import { useEffect, useState } from 'react';
 import { fetchHealth, type HealthStatus } from '../api/health';
 
-type State =
-  | { kind: 'loading' }
-  | { kind: 'loaded'; health: HealthStatus }
-  | { kind: 'error'; message: string };
-
 /** Показывает, отвечает ли сервер и видит ли он базу данных. */
 export function ServerStatus() {
-  const [state, setState] = useState<State>({ kind: 'loading' });
+  const [status, setStatus] = useState<HealthStatus['status'] | 'loading'>('loading');
 
   useEffect(() => {
     let cancelled = false;
     fetchHealth()
-      .then((health) => !cancelled && setState({ kind: 'loaded', health }))
-      .catch((e: Error) => !cancelled && setState({ kind: 'error', message: e.message }));
+      .then((health) => {
+        if (!cancelled) setStatus(health.status);
+      })
+      .catch(() => {
+        if (!cancelled) setStatus('DOWN');
+      });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  if (state.kind === 'loading') {
+  if (status === 'loading') {
     return <p className="status">Проверяем сервер…</p>;
   }
-  if (state.kind === 'error') {
-    return <p className="status status-down">Сервер недоступен: {state.message}</p>;
-  }
-  const { health } = state;
-  return health.status === 'UP' ? (
-    <p className="status status-up">Сервер работает, база данных: {health.database}</p>
+  return status === 'UP' ? (
+    <p className="status status-up">Допустим.</p>
   ) : (
-    <p className="status status-down">Сервер работает, база данных недоступна</p>
+    <p className="status status-down" role="alert">
+      Недопустим.
+    </p>
   );
 }
